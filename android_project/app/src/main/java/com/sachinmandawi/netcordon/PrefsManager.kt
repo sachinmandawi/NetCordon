@@ -828,6 +828,10 @@ object PrefsManager {
             put("speedometerAutoHideLandscape", isSpeedometerAutoHideLandscape(context))
             put("amoledMode", isAmoledMode(context))
             put("dynamicColor", isDynamicColorEnabled(context))
+            val tp = context.applicationContext.getSharedPreferences("netcordon_theme_prefs", Context.MODE_PRIVATE)
+            tp.getString(com.sachinmandawi.netcordon.themes.ThemePreferences.KEY_MODE, null)?.let { put("themeMode", it) }
+            tp.getString(com.sachinmandawi.netcordon.themes.ThemePreferences.KEY_LIGHT_ID, null)?.let { put("lightThemeId", it) }
+            tp.getString(com.sachinmandawi.netcordon.themes.ThemePreferences.KEY_DARK_ID, null)?.let { put("darkThemeId", it) }
         }
         root.put("settings", settingsObj)
 
@@ -969,6 +973,13 @@ object PrefsManager {
                 if (settingsObj.has("speedometerAutoHideLandscape")) setSpeedometerAutoHideLandscape(context, settingsObj.getBoolean("speedometerAutoHideLandscape"))
                 if (settingsObj.has("amoledMode")) setAmoledMode(context, settingsObj.getBoolean("amoledMode"))
                 if (settingsObj.has("dynamicColor")) setDynamicColorEnabled(context, settingsObj.getBoolean("dynamicColor"))
+                if (settingsObj.has("themeMode") || settingsObj.has("lightThemeId") || settingsObj.has("darkThemeId")) {
+                    com.sachinmandawi.netcordon.themes.ThemePreferences(context).applyIds(
+                        modeName = settingsObj.optString("themeMode", "").takeIf { it.isNotBlank() },
+                        lightId = settingsObj.optString("lightThemeId", "").takeIf { it.isNotBlank() },
+                        darkId = settingsObj.optString("darkThemeId", "").takeIf { it.isNotBlank() }
+                    )
+                }
             }
 
             true

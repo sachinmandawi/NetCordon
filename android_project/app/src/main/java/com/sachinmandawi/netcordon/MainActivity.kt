@@ -78,6 +78,15 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import rikka.shizuku.Shizuku
+import com.sachinmandawi.netcordon.themes.AppThemeHost
+import com.sachinmandawi.netcordon.themes.AppThemeMeta
+import com.sachinmandawi.netcordon.themes.AppThemePalette
+import com.sachinmandawi.netcordon.themes.ThemeCatalog
+import com.sachinmandawi.netcordon.themes.ThemeMode
+import com.sachinmandawi.netcordon.themes.ThemePreferences
+import com.sachinmandawi.netcordon.themes.ThemeSelection
+import com.sachinmandawi.netcordon.themes.ThemesGalleryContent
+import com.sachinmandawi.netcordon.themes.themeScreenWallpaper
 
 /* ─── Material Design 3 Dynamic Theme System (Light & Dark) ─── */
 data class NetCordonThemeColors(
@@ -417,40 +426,61 @@ class MainActivity : FragmentActivity() {
         isUnlocked.value = !PrefsManager.isAppLockEnabled(this)
         Shizuku.addRequestPermissionResultListener(shizukuPermListener)
 
-        val isDarkState = mutableStateOf(PrefsManager.isDarkMode(this))
         val isAmoledState = mutableStateOf(PrefsManager.isAmoledMode(this))
-        val useDynamicState = mutableStateOf(PrefsManager.isDynamicColorEnabled(this))
+        val themePrefs = ThemePreferences(this, legacyDarkDefault = PrefsManager.isDarkMode(this))
 
         setContent {
-            val isDark = isDarkState.value
+            val themeSelection by themePrefs.selection.collectAsState()
             val isAmoled = isAmoledState.value
-            val useDynamic = useDynamicState.value
-            val colorScheme = getNetCordonColorScheme(isDark, isAmoled, useDynamic, this@MainActivity)
-            val baseColors = if (isDark) (if (isAmoled) AmoledColors else DarkColors) else LightColors
-            val themeColors = if (useDynamic && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                baseColors.copy(
-                    green = colorScheme.primary,
-                    onGreen = colorScheme.onPrimary
-                )
-            } else {
-                baseColors
-            }
+            val effectiveMode = themeSelection.mode
 
-            val view = androidx.compose.ui.platform.LocalView.current
-            if (!view.isInEditMode) {
-                SideEffect {
-                    val window = (view.context as? android.app.Activity)?.window
-                    if (window != null) {
-                        androidx.core.view.WindowCompat.getInsetsController(window, view).apply {
-                            isAppearanceLightStatusBars = !isDark
-                            isAppearanceLightNavigationBars = !isDark
+            AppThemeHost(
+                themeMode = effectiveMode,
+                lightThemeId = themeSelection.lightThemeId,
+                darkThemeId = themeSelection.darkThemeId,
+                isAmoled = isAmoled
+            ) {
+                val p = AppThemePalette
+                val meta = AppThemeMeta
+                val isDark = meta.isDark
+                val hasArt = meta.hasArt
+                val useDynamic = (effectiveMode == ThemeMode.MATERIAL)
+                val themeColors = NetCordonThemeColors(
+                    bg          = p.bg,
+                    surf        = if (hasArt) p.surface.copy(alpha = 0.86f) else p.surface,
+                    surf2       = if (hasArt) p.surface2.copy(alpha = 0.84f) else p.surface2,
+                    div         = if (hasArt) p.lineSoft.copy(alpha = 0.55f) else p.lineSoft,
+                    onBg        = p.text,
+                    dim         = p.muted,
+                    green       = p.accent,
+                    onGreen     = p.onAccent,
+                    red         = p.coral,
+                    yellow      = p.amber,
+                    blue        = p.cyan,
+                    tBg         = when {
+                        hasArt -> p.bar.copy(alpha = 0.82f)
+                        meta.themeId == "netcordon_light" -> Color.White
+                        else -> p.bar
+                    },
+                    switchTrack = if (isDark) p.surface2 else p.line,
+                    cardBorder  = if (hasArt) p.line.copy(alpha = 0.62f) else p.line,
+                    isDark      = isDark
+                )
+
+                val view = androidx.compose.ui.platform.LocalView.current
+                if (!view.isInEditMode) {
+                    SideEffect {
+                        val window = (view.context as? android.app.Activity)?.window
+                        if (window != null) {
+                            androidx.core.view.WindowCompat.getInsetsController(window, view).apply {
+                                isAppearanceLightStatusBars = !isDark
+                                isAppearanceLightNavigationBars = !isDark
+                            }
                         }
                     }
                 }
-            }
 
-            CompositionLocalProvider(LocalThemeColors provides themeColors) {
-                MaterialTheme(colorScheme = colorScheme) {
+                CompositionLocalProvider(LocalThemeColors provides themeColors) {
                     val showSplash = androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(true) }
 
                     LaunchedEffect(showSplash.value, isUnlocked.value) {
@@ -472,7 +502,13 @@ class MainActivity : FragmentActivity() {
                         }
                     }
 
-                    Box(modifier = Modifier.fillMaxSize().background(BG)) {
+                    val wallpaperMod = if (hasArt) {
+                        Modifier.themeScreenWallpaper(meta.themeId, p.bg)
+                    } else {
+                        Modifier
+                    }
+
+                    Box(modifier = Modifier.fillMaxSize().background(BG).then(wallpaperMod)) {
                         if (!showSplash.value) {
                             if (!isUnlocked.value) {
                                 LockScreen(
@@ -496,17 +532,37 @@ class MainActivity : FragmentActivity() {
                                         isDarkMode = isDark,
                                         isAmoledMode = isAmoled,
                                         useDynamicColor = useDynamic,
+                                        themeSelection = themeSelection,
+                                        activeThemeName = meta.displayName,
                                         onDarkModeChange = { newMode ->
-                                            isDarkState.value = newMode
+                                            val target = if (newMode) ThemeMode.DARK else ThemeMode.LIGHT
+                                            themePrefs.setMode(target)
                                             PrefsManager.setDarkMode(this@MainActivity, newMode)
+                                            PrefsManager.setDynamicColorEnabled(this@MainActivity, false)
                                         },
                                         onAmoledModeChange = { enabled ->
                                             isAmoledState.value = enabled
                                             PrefsManager.setAmoledMode(this@MainActivity, enabled)
                                         },
                                         onDynamicColorChange = { enabled ->
-                                            useDynamicState.value = enabled
                                             PrefsManager.setDynamicColorEnabled(this@MainActivity, enabled)
+                                            themePrefs.setMode(if (enabled) ThemeMode.MATERIAL else if (isDark) ThemeMode.DARK else ThemeMode.LIGHT)
+                                        },
+                                        onSetThemeMode = { mode ->
+                                            themePrefs.setMode(mode)
+                                            PrefsManager.setDynamicColorEnabled(this@MainActivity, mode == ThemeMode.MATERIAL)
+                                            if (mode == ThemeMode.DARK || mode == ThemeMode.LIGHT) {
+                                                PrefsManager.setDarkMode(this@MainActivity, mode == ThemeMode.DARK)
+                                            }
+                                        },
+                                        onSelectTheme = { spec ->
+                                            themePrefs.selectTheme(spec)
+                                            PrefsManager.setDynamicColorEnabled(this@MainActivity, false)
+                                            PrefsManager.setDarkMode(this@MainActivity, spec.dark)
+                                        },
+                                        onReloadThemePrefs = {
+                                            themePrefs.refresh()
+                                            isAmoledState.value = PrefsManager.isAmoledMode(this@MainActivity)
                                         }
                                     )
                                 }
@@ -653,9 +709,14 @@ fun NetCordonApp(
     isDarkMode: Boolean = false,
     isAmoledMode: Boolean = false,
     useDynamicColor: Boolean = false,
+    themeSelection: ThemeSelection = ThemeSelection(),
+    activeThemeName: String = "NetCordon",
     onDarkModeChange: (Boolean) -> Unit = {},
     onAmoledModeChange: (Boolean) -> Unit = {},
-    onDynamicColorChange: (Boolean) -> Unit = {}
+    onDynamicColorChange: (Boolean) -> Unit = {},
+    onSetThemeMode: (ThemeMode) -> Unit = {},
+    onSelectTheme: (com.sachinmandawi.netcordon.themes.ThemeSpec) -> Unit = {},
+    onReloadThemePrefs: () -> Unit = {}
 ) {
     val ctx = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
@@ -1050,6 +1111,7 @@ fun NetCordonApp(
                 }
             }
             "settings" -> SubToolbar("Settings", onBack = { screen = "home" })
+            "themes" -> SubToolbar("Themes & Wallpapers", onBack = { screen = "settings" })
         }
 
         /* ── Native Android System Back Navigation ── */
@@ -1059,6 +1121,7 @@ fun NetCordonApp(
                     searching = false
                     searchQuery = ""
                 }
+                screen == "themes" -> screen = "settings"
                 screen != "home" -> screen = "home"
             }
         }
@@ -1151,6 +1214,8 @@ fun NetCordonApp(
                     isDarkMode = isDarkMode, onDarkModeChange = onDarkModeChange,
                     isAmoledMode = isAmoledMode, onAmoledModeChange = onAmoledModeChange,
                     useDynamicColor = useDynamicColor, onDynamicColorChange = onDynamicColorChange,
+                    activeThemeName = activeThemeName,
+                    onOpenThemesGallery = { screen = "themes" },
                     bootStart = bootStart, blockNotifs = blockNotifs, screenOffShield = screenOffShield,
                     appLockEnabled = appLockEnabled, serviceOn = serviceOn,
                     chain3Enabled = chain3Enabled, onRepairChain3 = repairChain3,
@@ -1216,20 +1281,26 @@ fun NetCordonApp(
                                 newAppAlertsEnabled = PrefsManager.isNewAppAlertsEnabled(ctx)
                                 bootStart = PrefsManager.isStartOnBoot(ctx)
                                 showPkg = PrefsManager.isShowPkg(ctx)
-                                onDarkModeChange(PrefsManager.isDarkMode(ctx))
-                                onAmoledModeChange(PrefsManager.isAmoledMode(ctx))
-                                onDynamicColorChange(PrefsManager.isDynamicColorEnabled(ctx))
+                                onReloadThemePrefs()
                                 FloatingSpeedometerService.refresh(ctx)
                             }
                         }
                     },
                     onShowToast = showModernToast
                 )
+                "themes" -> ThemesGalleryContent(
+                    themeMode = themeSelection.mode,
+                    lightThemeId = themeSelection.lightThemeId,
+                    darkThemeId = themeSelection.darkThemeId,
+                    onSetThemeMode = onSetThemeMode,
+                    onSelectTheme = onSelectTheme,
+                    modifier = Modifier.fillMaxSize()
+                )
             }
         }
 
         /* ── Bottom Navigation Bar ── */
-        NetCordonBottomBar(selectedTab = screen, onSelectTab = { newTab ->
+        NetCordonBottomBar(selectedTab = if (screen == "themes") "settings" else screen, onSelectTab = { newTab ->
             if (screen != newTab) {
                 screen = newTab
             }
@@ -2056,7 +2127,7 @@ fun HomeContent(
         selectedPackages = emptySet()
     }
 
-    Box(modifier = Modifier.fillMaxSize()) {
+    Box(modifier = Modifier.fillMaxSize().background(if (AppThemeMeta.hasArt) BG.copy(alpha = 0.36f) else Color.Transparent)) {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(bottom = if (multiSelectMode) 82.dp else 12.dp)
@@ -3202,7 +3273,7 @@ fun NetCordonBottomBar(selectedTab: String, onSelectTab: (String) -> Unit) {
     Column(modifier = Modifier.background(TBg).navigationBarsPadding()) {
         HorizontalDivider(color = CardBorder)
         NavigationBar(
-            containerColor = TBg,
+            containerColor = Color.Transparent,
             tonalElevation = 0.dp,
             windowInsets = WindowInsets(0, 0, 0, 0),
             modifier = Modifier.height(66.dp)
@@ -3260,7 +3331,7 @@ fun SchedulesScreen(apps: List<AppInfo>) {
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
-            .background(BG)
+            .background(if (AppThemeMeta.hasArt) Color.Transparent else BG)
             .padding(horizontal = 16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
@@ -4574,7 +4645,7 @@ fun AnalyticsScreen(apps: List<AppInfo>) {
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(BG)
+            .background(if (AppThemeMeta.hasArt) Color.Transparent else BG)
     ) {
         LazyColumn(
             modifier = Modifier
@@ -5128,12 +5199,12 @@ fun LogsScreen(logs: List<String>) {
         if (activeFilter == "ALL") parsedLogs else parsedLogs.filter { it.level == activeFilter }
     }
 
-    Column(modifier = Modifier.fillMaxSize().background(BG)) {
+    Column(modifier = Modifier.fillMaxSize().background(if (AppThemeMeta.hasArt) Color.Transparent else BG)) {
         // Interactive level filter chips
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(Surf)
+                .background(if (AppThemeMeta.hasArt) TBg else Surf)
                 .padding(horizontal = 14.dp, vertical = 10.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically
@@ -5247,6 +5318,8 @@ fun SettingsScreen(
     onAmoledModeChange: (Boolean) -> Unit = {},
     useDynamicColor: Boolean = false,
     onDynamicColorChange: (Boolean) -> Unit = {},
+    activeThemeName: String = "NetCordon",
+    onOpenThemesGallery: () -> Unit = {},
     bootStart: Boolean,
     blockNotifs: Boolean,
     screenOffShield: Boolean,
@@ -5289,7 +5362,7 @@ fun SettingsScreen(
         settingsLifecycle.lifecycle.addObserver(observer)
         onDispose { settingsLifecycle.lifecycle.removeObserver(observer) }
     }
-    LazyColumn(modifier = Modifier.fillMaxSize().background(BG)) {
+    LazyColumn(modifier = Modifier.fillMaxSize().background(if (AppThemeMeta.hasArt) Color.Transparent else BG)) {
 
         // ── 1. Core Engine & System Permissions ──
         item { SecHeader("Core Engine & Permissions") }
@@ -6306,6 +6379,17 @@ fun SettingsScreen(
         item { SecHeader("Appearance") }
         item {
             SettingsCard {
+                PrefRow(
+                    label = "Themes & Wallpapers",
+                    sublabel = "$activeThemeName · ${ThemeCatalog.all.size} themes · 18 wallpapers",
+                    icon = Icons.Default.ColorLens,
+                    iconTint = Green,
+                    onClick = onOpenThemesGallery,
+                    trailing = {
+                        Icon(Icons.Default.ChevronRight, null, tint = Dim, modifier = Modifier.size(18.dp))
+                    }
+                )
+                HorizontalDivider(color = Div)
                 PrefRow(
                     label = "Dark Mode",
                     sublabel = if (isDarkMode) (if (isAmoledMode) "Pure AMOLED black" else "Dark theme") else "Light theme",

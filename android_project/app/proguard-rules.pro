@@ -11,3 +11,6 @@
 -keep class com.sachinmandawi.netcordon.ProfileImportSummary { *; }
 -keep class com.sachinmandawi.netcordon.UpdateCheckResult { *; }
 -keep class com.sachinmandawi.netcordon.ShizukuManager { *; }
+-keep class com.sachinmandawi.netcordon.themes.ThemeMode { *; }
+-keep class com.sachinmandawi.netcordon.themes.ThemeSpec { *; }
+-keep class com.sachinmandawi.netcordon.themes.ThemeSelection { *; }

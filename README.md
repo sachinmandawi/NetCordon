@@ -10,7 +10,7 @@
     <img src="https://img.shields.io/badge/Engine-Shizuku_ADB-9C27B0?style=flat-square" alt="Shizuku" />
     <img src="https://img.shields.io/badge/Language-Kotlin-7F52FF?style=flat-square&logo=kotlin&logoColor=white" alt="Kotlin" />
     <img src="https://img.shields.io/badge/UI-Jetpack_Compose-4285F4?style=flat-square" alt="Compose" />
-    <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-00E676?style=flat-square" alt="MIT" /></a>
+    <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0-00E676?style=flat-square" alt="GPL-3.0" /></a>
   </p>
 
 </div>
@@ -26,8 +26,8 @@
 * **Quick Settings Tile & Chain-3 Watchdog** — 1-tap Pause/Resume tile from notification shade, automatic Chain-3 health check/re-enable, and optional new-app install shield alerts.
 * **Analytics, Leak Radar & Persistent Logs** — Per-app Wi-Fi/Mobile usage, smart sort/filters (`50MB+`, `Data`, `Leaks`), compact today's MB tags, and disk-persisted rotating logs (500 entries).
 * **Speedometer Pro & Biometric Lock** — Edge-snapping live speed bubble with saved position, compact mode, auto-hide in landscape, plus Fingerprint/PIN app lock (auto-locks on screen off).
-* **AMOLED, Material You & Auto-Backup** — Pure `#000000` AMOLED mode, Android 12+ dynamic colors, local JSON auto-backup snapshots, and 3-step live Shizuku setup guide.
-* **Lightweight & Signed Updates** — R8-minified ~1.89 MB release APK with persistent signing for seamless in-place updates and GitHub release checks.
+* **46 Themes & 18 Illustrated Wallpapers** — Default NetCordon Light/Dark plus all 44 themes from [antigem-themes](https://github.com/sachinmandawi/antigem-themes) (18 code-drawn Canvas wallpapers, Auto/Light/Dark/Material You modes, and Pure `#000000` AMOLED support).
+* **Auto-Backup & Signed Updates** — Local JSON auto-backup snapshots, 3-step live Shizuku setup guide, R8-minified release APK with persistent signing for seamless in-place updates, and GitHub release checks.
 
 ---
 
@@ -88,7 +88,7 @@ NetCordon is free, open-source, and ad-free. If it helps you, optional tips help
 ---
 
 <div align="center">
-  <sub>Developed with ❤️ by <a href="https://github.com/sachinmandawi">Sachin Mandawi</a> · Licensed under <a href="LICENSE">MIT</a></sub>
+  <sub>Developed with ❤️ by <a href="https://github.com/sachinmandawi">Sachin Mandawi</a> · Licensed under <a href="LICENSE">GPL-3.0</a> · Theme pack & Canvas wallpapers adapted from <a href="https://github.com/sachinmandawi/antigem-themes">antigem-themes</a> (<a href="https://github.com/antigem/antigem">antigem/antigem</a>)</sub>
 </div>
 
 ---
