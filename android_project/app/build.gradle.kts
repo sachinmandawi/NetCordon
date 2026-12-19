@@ -4,6 +4,16 @@ plugins {
     alias(libs.plugins.kotlin.compose)
 }
 
+val persistentKeystorePath = System.getenv("NETCORDON_KEYSTORE_FILE")
+val persistentKeystorePassword = System.getenv("NETCORDON_KEYSTORE_PASSWORD")
+val persistentKeyAlias = System.getenv("NETCORDON_KEY_ALIAS")
+val persistentKeyPassword = System.getenv("NETCORDON_KEY_PASSWORD")
+val hasPersistentSigning = !persistentKeystorePath.isNullOrBlank() &&
+    file(persistentKeystorePath).exists() &&
+    !persistentKeystorePassword.isNullOrBlank() &&
+    !persistentKeyAlias.isNullOrBlank() &&
+    !persistentKeyPassword.isNullOrBlank()
+
 android {
     namespace = "com.sachinmandawi.netcordon"
     compileSdk = 35
@@ -12,14 +22,33 @@ android {
         applicationId = "com.sachinmandawi.netcordon"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = System.getenv("ANDROID_VERSION_CODE")?.toIntOrNull()?.coerceAtLeast(1) ?: 1
+        versionName = System.getenv("ANDROID_VERSION_NAME")?.takeIf { it.isNotBlank() } ?: "1.0.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
+    if (hasPersistentSigning) {
+        signingConfigs {
+            create("persistent") {
+                storeFile = file(persistentKeystorePath!!)
+                storePassword = persistentKeystorePassword
+                keyAlias = persistentKeyAlias
+                keyPassword = persistentKeyPassword
+            }
+        }
+    }
+
     buildTypes {
+        debug {
+            if (hasPersistentSigning) {
+                signingConfig = signingConfigs.getByName("persistent")
+            }
+        }
         release {
             isMinifyEnabled = false
+            if (hasPersistentSigning) {
+                signingConfig = signingConfigs.getByName("persistent")
+            }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"

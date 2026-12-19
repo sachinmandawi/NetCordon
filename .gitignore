@@ -36,3 +36,5 @@ deploy_github.ps1
 upload_release.ps1
 
 *.apk
+*.jks
+*.keystore
