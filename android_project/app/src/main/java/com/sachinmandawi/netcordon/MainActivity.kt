@@ -1153,6 +1153,28 @@ fun NetCordonApp(
     }
 }
 
+/* ─── Helper: build pre-filled GitHub bug report URL ─── */
+internal fun buildGitHubBugReportUrl(
+    title: String,
+    description: String,
+    diagnostics: String = ""
+): String {
+    fun encode(value: String): String =
+        java.net.URLEncoder.encode(value, "UTF-8").replace("+", "%20")
+
+    val cleanTitle = title.trim().ifEmpty { "Bug report" }
+    val body = buildString {
+        appendLine("### Description")
+        appendLine(description.trim().ifEmpty { "_Describe what happened and steps to reproduce._" })
+        if (diagnostics.isNotBlank()) {
+            appendLine()
+            appendLine(diagnostics.trim())
+        }
+    }.trim()
+
+    return "https://github.com/sachinmandawi/NetCordon/issues/new?labels=bug&title=${encode(cleanTitle)}&body=${encode(body)}"
+}
+
 /* ─── Timestamp helper ─── */
 fun timestamp(): String {
     return java.text.SimpleDateFormat("HH:mm:ss.SSS", java.util.Locale.getDefault()).format(java.util.Date())
@@ -5798,6 +5820,10 @@ fun SettingsScreen(
             var isDownloading by remember { mutableStateOf(false) }
             var downloadProgress by remember { mutableFloatStateOf(0f) }
             var downloadStatusText by remember { mutableStateOf("") }
+            var showBugReportDialog by remember { mutableStateOf(false) }
+            var bugTitle by remember { mutableStateOf("") }
+            var bugDescription by remember { mutableStateOf("") }
+            var includeDeviceInfo by remember { mutableStateOf(true) }
 
             val currentAppVersion = remember { AppUpdateManager.getCurrentVersion(ctx) }
             val runUpdateCheck: () -> Unit = {
@@ -5869,6 +5895,36 @@ fun SettingsScreen(
                 )
                 HorizontalDivider(color = Div)
                 PrefRow(
+                    label = "Report a Bug",
+                    sublabel = "Open a pre-filled issue on GitHub with device info",
+                    onClick = { showBugReportDialog = true },
+                    trailing = {
+                        Icon(Icons.Default.BugReport, null, tint = Red, modifier = Modifier.size(18.dp))
+                    }
+                )
+                HorizontalDivider(color = Div)
+                PrefRow(
+                    label = "Share App",
+                    sublabel = "Share NetCordon with friends (free & open-source)",
+                    onClick = {
+                        try {
+                            val shareText = "🛡️ NetCordon — Free, open-source, rootless Android Firewall powered by Shizuku (Zero Root, Zero VPN, Zero Ads).\n\nhttps://github.com/sachinmandawi/NetCordon"
+                            val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                                type = "text/plain"
+                                putExtra(Intent.EXTRA_SUBJECT, "NetCordon - Rootless Android Firewall")
+                                putExtra(Intent.EXTRA_TEXT, shareText)
+                            }
+                            ctx.startActivity(Intent.createChooser(sendIntent, "Share NetCordon"))
+                        } catch (e: Exception) {
+                            onShowToast("Unable to open share menu")
+                        }
+                    },
+                    trailing = {
+                        Icon(Icons.Default.Share, null, tint = Green, modifier = Modifier.size(18.dp))
+                    }
+                )
+                HorizontalDivider(color = Div)
+                PrefRow(
                     label = "GitHub Repository",
                     sublabel = "github.com/sachinmandawi/NetCordon",
                     onClick = {
@@ -5881,6 +5937,104 @@ fun SettingsScreen(
                     },
                     trailing = {
                         Icon(Icons.Default.Language, null, tint = Green, modifier = Modifier.size(18.dp))
+                    }
+                )
+            }
+
+            if (showBugReportDialog) {
+                AlertDialog(
+                    onDismissRequest = { showBugReportDialog = false },
+                    containerColor = Surf,
+                    shape = RoundedCornerShape(22.dp),
+                    title = {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Icon(Icons.Default.BugReport, null, tint = Red, modifier = Modifier.size(22.dp))
+                            Text("Report a Bug", color = OnBg, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                        }
+                    },
+                    text = {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Text(
+                                text = "Opens a pre-filled GitHub Issue so you can submit in one tap (no token stored in app).",
+                                color = Dim,
+                                fontSize = 11.5.sp,
+                                lineHeight = 16.sp
+                            )
+                            OutlinedTextField(
+                                value = bugTitle,
+                                onValueChange = { bugTitle = it },
+                                label = { Text("Title", fontSize = 12.sp) },
+                                placeholder = { Text("e.g. Smart Shield didn't cut Wi-Fi", fontSize = 12.sp) },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            OutlinedTextField(
+                                value = bugDescription,
+                                onValueChange = { bugDescription = it },
+                                label = { Text("What happened?", fontSize = 12.sp) },
+                                placeholder = { Text("Steps to reproduce & expected behavior", fontSize = 12.sp) },
+                                minLines = 3,
+                                maxLines = 5,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { includeDeviceInfo = !includeDeviceInfo }
+                            ) {
+                                Checkbox(
+                                    checked = includeDeviceInfo,
+                                    onCheckedChange = { includeDeviceInfo = it },
+                                    colors = CheckboxDefaults.colors(checkedColor = Green)
+                                )
+                                Text(
+                                    "Include device & permission info",
+                                    color = OnBg,
+                                    fontSize = 12.sp
+                                )
+                            }
+                        }
+                    },
+                    confirmButton = {
+                        Button(
+                            onClick = {
+                                val diagnostics = if (includeDeviceInfo) {
+                                    buildString {
+                                        appendLine("### Device & App Info")
+                                        appendLine("- **App**: NetCordon v$currentAppVersion (vc${BuildConfig.VERSION_CODE})")
+                                        appendLine("- **Android**: ${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT})")
+                                        appendLine("- **Device**: ${Build.MANUFACTURER} ${Build.MODEL}")
+                                        appendLine("- **Shizuku**: ${if (shizukuOk) "Connected" else if (ShizukuManager.isShizukuAvailable()) "Permission missing" else "Not running"}")
+                                        appendLine("- **Usage Access**: ${if (usageOk) "Granted" else "Missing"}")
+                                        appendLine("- **Notifications**: ${if (notifOk) "Granted" else "Missing"}")
+                                        appendLine("- **Battery Unrestricted**: ${if (batteryOk) "Yes" else "No"}")
+                                        appendLine("- **Overlay Permission**: ${if (overlayGranted) "Granted" else "Missing"}")
+                                        appendLine("- **Firewall Service**: ${if (serviceOn) "Active" else "Paused"}")
+                                    }.trim()
+                                } else ""
+                                val issueUrl = buildGitHubBugReportUrl(
+                                    title = bugTitle,
+                                    description = bugDescription,
+                                    diagnostics = diagnostics
+                                )
+                                showBugReportDialog = false
+                                try {
+                                    ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(issueUrl)))
+                                } catch (e: Exception) {
+                                    onShowToast("Unable to open GitHub")
+                                }
+                            },
+                            enabled = bugTitle.isNotBlank(),
+                            colors = ButtonDefaults.buttonColors(containerColor = Green, disabledContainerColor = Surf2)
+                        ) {
+                            Text("Open on GitHub", color = if (bugTitle.isNotBlank()) OnGreen else Dim, fontWeight = FontWeight.Bold)
+                        }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { showBugReportDialog = false }) {
+                            Text("Cancel", color = Dim)
+                        }
                     }
                 )
             }

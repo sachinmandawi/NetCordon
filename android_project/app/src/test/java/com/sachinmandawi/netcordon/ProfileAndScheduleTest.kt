@@ -385,4 +385,17 @@ class ProfileAndScheduleTest {
         assertTrue(res.noReleasePublished)
         assertEquals(null, res.errorMessage)
     }
+
+    @Test
+    fun testBuildGitHubBugReportUrlEncodesFields() {
+        val url = buildGitHubBugReportUrl(
+            title = "Bug: Wi-Fi block & crash",
+            description = "Steps here",
+            diagnostics = "Android 15"
+        )
+        assertTrue(url.startsWith("https://github.com/sachinmandawi/NetCordon/issues/new?labels=bug&title="))
+        assertTrue(url.contains("Bug%3A%20Wi-Fi%20block%20%26%20crash"))
+        assertTrue(url.contains("Steps%20here"))
+        assertTrue(url.contains("Android%2015"))
+    }
 }
