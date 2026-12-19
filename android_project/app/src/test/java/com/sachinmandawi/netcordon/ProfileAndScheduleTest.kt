@@ -358,4 +358,31 @@ class ProfileAndScheduleTest {
         assertTrue(customSchedule.targetPackages.contains("com.google.android.youtube"))
         assertTrue(customSchedule.targetPackages.contains("tv.twitch.android.app"))
     }
+
+    @Test
+    fun testParseProfileSummaryRejectsUnrelatedJson() {
+        org.junit.Assert.assertNull(PrefsManager.parseProfileSummary("{}"))
+        org.junit.Assert.assertNull(PrefsManager.parseProfileSummary("""{"foo":"bar"}"""))
+    }
+
+    @Test
+    fun testSchedulePairPackagesAndUidsNeverMisaligns() {
+        val packages = linkedSetOf("com.a", "com.missing", "com.b")
+        val uidMap = mapOf("com.a" to 10001, "com.b" to 10002)
+        val (pairedPkgs, pairedUids) = ScheduleReceiver.pairPackagesAndUids(packages, uidMap)
+        assertEquals(listOf("com.a", "com.b"), pairedPkgs)
+        assertEquals(listOf(10001, 10002), pairedUids)
+    }
+
+    @Test
+    fun testUpdateCheckResultDefaults() {
+        val res = UpdateCheckResult(
+            isUpdateAvailable = false,
+            latestVersion = "v1.0.0",
+            currentVersion = "v1.0.0",
+            noReleasePublished = true
+        )
+        assertTrue(res.noReleasePublished)
+        assertEquals(null, res.errorMessage)
+    }
 }

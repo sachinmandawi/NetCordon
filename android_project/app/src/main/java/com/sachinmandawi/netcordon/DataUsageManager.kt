@@ -244,9 +244,10 @@ object DataUsageManager {
         // Calculate estimated background data saved by blocked apps (including Smart Shield)
         val blockedApps = apps.filter { it.wifiBlocked || it.dataBlocked || it.isBlackout || it.isSmartShield }
 
-        // Estimated savings based on restricted background drain & real caught leak attempts
+        // Estimated savings based on restricted background drain & (for "today") caught leak events
+        val isToday = period.equals("today", ignoreCase = true)
         var estimatedSavedBytes = 0L
-        val leakAttemptsMap = PrefsManager.getTodayBlockedAttempts(context)
+        val leakAttemptsMap = if (isToday) PrefsManager.getTodayBlockedAttempts(context) else emptyMap()
         val countedSavedUids = HashSet<Int>()
         for (blocked in blockedApps) {
             val appLeakAttempts = leakAttemptsMap[blocked.packageName] ?: 0
@@ -263,8 +264,8 @@ object DataUsageManager {
             estimatedSavedBytes += estimatedAppSaved
         }
 
-        // Calculate blocked background pings: use real detected leak attempts
-        val realBlockedAttempts = PrefsManager.getTodayTotalBlockedAttempts(context)
+        // Today's detected background activity events (only tracked daily)
+        val realBlockedAttempts = if (isToday) PrefsManager.getTodayTotalBlockedAttempts(context) else 0
 
         return OverallNetworkStats(
             totalWifi = aggregateWifi,

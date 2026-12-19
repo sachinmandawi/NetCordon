@@ -18,7 +18,8 @@ class ScheduleReceiver : BroadcastReceiver() {
         const val EXTRA_SCHEDULE_ID    = "extra_schedule_id"
 
         fun schedule(context: Context, schedule: FirewallSchedule) {
-            cancel(context, schedule.id)
+            // Cancel only pending alarms first so existing active rules are not wiped or flickered.
+            cancelAlarms(context, schedule.id)
             if (!schedule.isEnabled) return
 
             // If schedule is active right now, apply rules immediately
@@ -106,7 +107,7 @@ class ScheduleReceiver : BroadcastReceiver() {
             }
         }
 
-        fun cancel(context: Context, scheduleId: String) {
+        private fun cancelAlarms(context: Context, scheduleId: String) {
             val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
 
             val startIntent = Intent(context, ScheduleReceiver::class.java).apply {
@@ -119,7 +120,10 @@ class ScheduleReceiver : BroadcastReceiver() {
                 startIntent,
                 PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE
             )
-            if (startPI != null) alarmManager.cancel(startPI)
+            if (startPI != null) {
+                alarmManager.cancel(startPI)
+                startPI.cancel()
+            }
 
             val endIntent = Intent(context, ScheduleReceiver::class.java).apply {
                 action = ACTION_TRIGGER_END
@@ -131,7 +135,14 @@ class ScheduleReceiver : BroadcastReceiver() {
                 endIntent,
                 PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE
             )
-            if (endPI != null) alarmManager.cancel(endPI)
+            if (endPI != null) {
+                alarmManager.cancel(endPI)
+                endPI.cancel()
+            }
+        }
+
+        fun cancel(context: Context, scheduleId: String) {
+            cancelAlarms(context, scheduleId)
 
             // Release any active firewall rules applied by this schedule while respecting other active schedules
             val schedule = PrefsManager.getSchedules(context).find { it.id == scheduleId }
@@ -172,16 +183,31 @@ class ScheduleReceiver : BroadcastReceiver() {
             return target.timeInMillis
         }
 
+        internal fun pairPackagesAndUids(
+            packages: Set<String>,
+            uidMap: Map<String, Int>
+        ): Pair<ArrayList<String>, ArrayList<Int>> {
+            val pairedPackages = ArrayList<String>()
+            val pairedUids = ArrayList<Int>()
+            for (pkg in packages) {
+                val uid = uidMap[pkg] ?: continue
+                pairedPackages.add(pkg)
+                pairedUids.add(uid)
+            }
+            return Pair(pairedPackages, pairedUids)
+        }
+
         internal fun notifyService(context: Context) {
             if (!PrefsManager.isServiceEnabled(context)) return
 
             val shielded = PrefsManager.getShieldedPackages(context)
             val uids = PrefsManager.getPackageUidMap(context)
+            val (pairedPackages, pairedUids) = pairPackagesAndUids(shielded, uids)
 
             val intent = Intent(context, AppShieldService::class.java).apply {
                 action = AppShieldService.ACTION_UPDATE_RULES
-                putStringArrayListExtra(AppShieldService.EXTRA_PACKAGES, ArrayList(shielded))
-                putIntegerArrayListExtra(AppShieldService.EXTRA_UIDS, ArrayList(shielded.mapNotNull { uids[it] }))
+                putStringArrayListExtra(AppShieldService.EXTRA_PACKAGES, pairedPackages)
+                putIntegerArrayListExtra(AppShieldService.EXTRA_UIDS, pairedUids)
             }
 
             try {

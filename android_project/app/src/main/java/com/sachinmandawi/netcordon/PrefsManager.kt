@@ -120,14 +120,15 @@ object PrefsManager {
         return getSmartShieldPackages(context).contains(packageName)
     }
 
-    /* ── All Shielded Packages (Combined Smart + WiFi + Data + Blackout) ── */
+    /* ── All Shielded Packages (Combined Smart + WiFi + Data + Blackout + Quota) ── */
     fun getShieldedPackages(context: Context): Set<String> {
         val smart = getSmartShieldPackages(context)
         val wifi = getWifiBlockedPackages(context)
         val data = getDataBlockedPackages(context)
         val blackout = getBlackoutPackages(context)
+        val quotaBlocked = getQuotaBlockedPackages(context)
         val direct = getPrefs(context).getStringSet(KEY_SHIELDED_PACKAGES, emptySet()) ?: emptySet()
-        return smart + wifi + data + blackout + direct
+        return smart + wifi + data + blackout + quotaBlocked + direct
     }
 
     fun saveShieldedPackages(context: Context, packages: Set<String>) {
@@ -661,6 +662,20 @@ object PrefsManager {
     fun parseProfileSummary(jsonStr: String): ProfileImportSummary? {
         return try {
             val root = JSONObject(jsonStr)
+            val recognizedKeys = listOf(
+                "blackoutPackages",
+                "smartShieldPackages",
+                "wifiBlockedPackages",
+                "dataBlockedPackages",
+                "schedules",
+                "dailyQuotas",
+                "settings"
+            )
+            val isNetCordon = root.optString("appName", "").equals("NetCordon", ignoreCase = true)
+            val hasKnownKey = recognizedKeys.any { root.has(it) }
+            if (!isNetCordon && !hasKnownKey) {
+                return null
+            }
             val blackoutCount = root.optJSONArray("blackoutPackages")?.length() ?: 0
             val smartShieldCount = root.optJSONArray("smartShieldPackages")?.length() ?: 0
             val schedulesCount = root.optJSONArray("schedules")?.length() ?: 0
@@ -673,6 +688,7 @@ object PrefsManager {
 
     fun importProfileFromJson(context: Context, jsonStr: String): Boolean {
         return try {
+            if (parseProfileSummary(jsonStr) == null) return false
             val root = JSONObject(jsonStr)
 
             // Blackout packages
@@ -690,6 +706,15 @@ object PrefsManager {
                 for (i in 0 until smartShieldArray.length()) smartShieldSet.add(smartShieldArray.getString(i))
             }
             saveSmartShieldPackages(context, smartShieldSet)
+
+            // Sync permanent base modes with imported blackout / smart shield rules
+            val baseModesObj = JSONObject()
+            smartShieldSet.forEach { baseModesObj.put(it, AppIsolationMode.SMART_SHIELD.name) }
+            blackoutSet.forEach { baseModesObj.put(it, AppIsolationMode.TOTAL_BLACKOUT.name) }
+            getPrefs(context).edit()
+                .putString(KEY_BASE_FIREWALL_MODES, baseModesObj.toString())
+                .putStringSet(KEY_QUOTA_BLOCKED_PACKAGES, emptySet())
+                .apply()
 
             // Wi-Fi blocked packages
             val wifiArray = root.optJSONArray("wifiBlockedPackages")

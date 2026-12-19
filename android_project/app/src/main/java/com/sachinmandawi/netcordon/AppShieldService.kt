@@ -24,6 +24,7 @@ class AppShieldService : Service() {
     @Volatile private var lastForegroundPackage = ""
     private val shieldedPackages: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
     private val packageUidMap = java.util.concurrent.ConcurrentHashMap<String, Int>()
+    private val serviceGeneration = java.util.concurrent.atomic.AtomicInteger(0)
 
     private val checkForegroundRunnable = object : Runnable {
         override fun run() {
@@ -160,17 +161,33 @@ class AppShieldService : Service() {
         val unblocked = PrefsManager.checkAndResetQuotaDaily(this)
         if (unblocked.isNotEmpty()) {
             Log.d(TAG, "Midnight reset: Unblocking ${unblocked.size} apps that hit quota yesterday")
+            val blockNotifs = PrefsManager.isBlockNotifications(this)
+            val isWifi = isWifiActive()
+            val savedSmart = PrefsManager.getSmartShieldPackages(this)
+            val savedWifi = PrefsManager.getWifiBlockedPackages(this)
+            val savedData = PrefsManager.getDataBlockedPackages(this)
             val savedBlackout = PrefsManager.getBlackoutPackages(this)
-            val rules = mutableListOf<ShizukuManager.BatchAppRule>()
+            val allowedRules = mutableListOf<ShizukuManager.BatchAppRule>()
+            val restrictedRules = mutableListOf<ShizukuManager.BatchAppRule>()
             for (pkg in unblocked) {
                 val uid = packageUidMap[pkg] ?: PrefsManager.getPackageUidMap(this)[pkg] ?: continue
-                if (!savedBlackout.contains(pkg)) {
-                    val mode = PrefsManager.getAppIsolationMode(this, pkg)
-                    rules.add(ShizukuManager.BatchAppRule(pkg, uid, mode, isForeground = false))
-                }
+                val isFg = (pkg == lastForegroundPackage)
+                val mode = PrefsManager.computeEffectiveIsolationMode(
+                    isBlackout = savedBlackout.contains(pkg),
+                    isSmartShield = savedSmart.contains(pkg),
+                    isWifiBlocked = savedWifi.contains(pkg),
+                    isDataBlocked = savedData.contains(pkg),
+                    isWifiActive = isWifi,
+                    isForeground = isFg
+                )
+                val rule = ShizukuManager.BatchAppRule(pkg, uid, mode, isForeground = isFg)
+                if (mode == AppIsolationMode.ALLOWED) allowedRules.add(rule) else restrictedRules.add(rule)
             }
-            if (rules.isNotEmpty()) {
-                ShizukuManager.applyBatchIsolationRules(rules, blockNotifications = false)
+            if (allowedRules.isNotEmpty()) {
+                ShizukuManager.applyBatchIsolationRules(allowedRules, blockNotifications = false)
+            }
+            if (restrictedRules.isNotEmpty()) {
+                ShizukuManager.applyBatchIsolationRules(restrictedRules, blockNotifications = blockNotifs)
             }
         }
 
@@ -192,7 +209,8 @@ class AppShieldService : Service() {
                 Log.d(TAG, "🚨 Daily Quota Reached for $pkg: $totalBytesToday >= $quotaBytes -> Enforcing TOTAL_BLACKOUT")
                 PrefsManager.setAppQuotaBlocked(this, pkg, true)
                 shieldedPackages.add(pkg)
-                ShizukuManager.setAppIsolation(pkg, uid, AppIsolationMode.TOTAL_BLACKOUT, isForeground = false, blockNotifications = true)
+                PrefsManager.saveShieldedPackages(this, shieldedPackages)
+                ShizukuManager.setAppIsolation(pkg, uid, AppIsolationMode.TOTAL_BLACKOUT, isForeground = false, blockNotifications = PrefsManager.isBlockNotifications(this))
                 dispatchQuotaNotification(pkg, totalBytesToday, quotaBytes)
             }
         }
@@ -255,12 +273,29 @@ class AppShieldService : Service() {
                         if (PrefsManager.isScreenOffShield(this@AppShieldService)) {
                             Log.d(TAG, "Screen OFF detected: Enforcing strict lockdown on all shielded apps")
                             val blockNotifs = PrefsManager.isBlockNotifications(this@AppShieldService)
+                            val isWifi = isWifiActive()
+                            val savedSmart = PrefsManager.getSmartShieldPackages(this@AppShieldService)
+                            val savedWifi = PrefsManager.getWifiBlockedPackages(this@AppShieldService)
+                            val savedData = PrefsManager.getDataBlockedPackages(this@AppShieldService)
                             val savedBlackout = PrefsManager.getBlackoutPackages(this@AppShieldService)
+                            val quotaBlocked = PrefsManager.getQuotaBlockedPackages(this@AppShieldService)
                             val batch = mutableListOf<ShizukuManager.BatchAppRule>()
                             for (pkg in shieldedPackages) {
-                                val uid = packageUidMap[pkg] ?: continue
-                                val mode = if (savedBlackout.contains(pkg)) AppIsolationMode.TOTAL_BLACKOUT else AppIsolationMode.SMART_SHIELD
-                                batch.add(ShizukuManager.BatchAppRule(pkg, uid, mode, isForeground = false))
+                                val uid = packageUidMap[pkg] ?: PrefsManager.getPackageUidMap(this@AppShieldService)[pkg] ?: continue
+                                val effectiveMode = PrefsManager.computeEffectiveIsolationMode(
+                                    isBlackout = savedBlackout.contains(pkg) || quotaBlocked.contains(pkg),
+                                    isSmartShield = savedSmart.contains(pkg),
+                                    isWifiBlocked = savedWifi.contains(pkg),
+                                    isDataBlocked = savedData.contains(pkg),
+                                    isWifiActive = isWifi,
+                                    isForeground = false
+                                )
+                                val screenOffMode = if (effectiveMode == AppIsolationMode.TOTAL_BLACKOUT) {
+                                    AppIsolationMode.TOTAL_BLACKOUT
+                                } else {
+                                    AppIsolationMode.SMART_SHIELD
+                                }
+                                batch.add(ShizukuManager.BatchAppRule(pkg, uid, screenOffMode, isForeground = false))
                             }
                             if (batch.isNotEmpty()) {
                                 ShizukuManager.applyBatchIsolationRules(batch, blockNotifications = blockNotifs)
@@ -428,11 +463,23 @@ class AppShieldService : Service() {
 
                     val uid = packageUidMap[pkg] ?: PrefsManager.getPackageUidMap(this@AppShieldService)[pkg]
                     if (uid != null) {
-                        val isBlackout = PrefsManager.getBlackoutPackages(this@AppShieldService).contains(pkg)
-                        if (!isBlackout) {
-                            val mode = PrefsManager.getAppIsolationMode(this@AppShieldService, pkg)
-                            ShizukuManager.setAppIsolation(pkg, uid, mode, isForeground = false, blockNotifications = false)
-                        }
+                        val isFg = (pkg == lastForegroundPackage)
+                        val mode = PrefsManager.computeEffectiveIsolationMode(
+                            isBlackout = PrefsManager.getBlackoutPackages(this@AppShieldService).contains(pkg),
+                            isSmartShield = PrefsManager.getSmartShieldPackages(this@AppShieldService).contains(pkg),
+                            isWifiBlocked = PrefsManager.getWifiBlockedPackages(this@AppShieldService).contains(pkg),
+                            isDataBlocked = PrefsManager.getDataBlockedPackages(this@AppShieldService).contains(pkg),
+                            isWifiActive = isWifiActive(),
+                            isForeground = isFg
+                        )
+                        val blockNotifs = PrefsManager.isBlockNotifications(this@AppShieldService)
+                        ShizukuManager.setAppIsolation(
+                            pkg,
+                            uid,
+                            mode,
+                            isForeground = isFg,
+                            blockNotifications = if (mode == AppIsolationMode.ALLOWED) false else blockNotifs
+                        )
                     }
                     val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
                     nm.cancel((pkg + "_quota").hashCode())
@@ -442,6 +489,7 @@ class AppShieldService : Service() {
         }
 
         if (action == ACTION_START || action == ACTION_UPDATE || action == null) {
+            serviceGeneration.incrementAndGet()
             val packages = intent?.getStringArrayListExtra(EXTRA_PACKAGES)
             val uids = intent?.getIntegerArrayListExtra(EXTRA_UIDS)
 
@@ -613,6 +661,7 @@ class AppShieldService : Service() {
     }
 
     private fun stopMonitoring() {
+        val stopGen = serviceGeneration.incrementAndGet()
         isRunning = false
         if (::handler.isInitialized) {
             handler.removeCallbacks(checkForegroundRunnable)
@@ -623,23 +672,28 @@ class AppShieldService : Service() {
             PrefsManager.getSmartShieldPackages(this) +
             PrefsManager.getBlackoutPackages(this) +
             PrefsManager.getWifiBlockedPackages(this) +
-            PrefsManager.getDataBlockedPackages(this)
+            PrefsManager.getDataBlockedPackages(this) +
+            PrefsManager.getQuotaBlockedPackages(this)
         )
         val uidMapSnapshot = HashMap(packageUidMap).apply {
             putAll(PrefsManager.getPackageUidMap(this@AppShieldService))
         }
 
-        // Run rule restoration on a dedicated non-cancelled thread before service teardown
+        // Run rule restoration on a dedicated non-cancelled thread before service teardown,
+        // aborting if the user quickly toggled the service back ON.
         Thread {
             try {
+                if (serviceGeneration.get() != stopGen) return@Thread
                 val restoreRules = allShielded.mapNotNull { pkg ->
                     val uid = uidMapSnapshot[pkg] ?: return@mapNotNull null
                     ShizukuManager.BatchAppRule(pkg, uid, AppIsolationMode.ALLOWED, isForeground = true)
                 }
-                if (restoreRules.isNotEmpty()) {
+                if (restoreRules.isNotEmpty() && serviceGeneration.get() == stopGen) {
                     ShizukuManager.applyBatchIsolationRules(restoreRules, blockNotifications = false, enableChain3 = false)
                 }
-                ShizukuManager.executeCommand("cmd connectivity set-chain3-enabled false")
+                if (serviceGeneration.get() == stopGen) {
+                    ShizukuManager.executeCommand("cmd connectivity set-chain3-enabled false")
+                }
             } catch (e: Exception) {
                 Log.e(TAG, "Failed restoring rules on stopMonitoring", e)
             }

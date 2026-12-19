@@ -47,6 +47,7 @@ import androidx.compose.animation.core.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.automirrored.filled.Launch
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -521,10 +522,9 @@ fun hasNotificationPerm(ctx: Context): Boolean =
 /* ─── Helper: Battery Optimization check ─── */
 fun hasBatteryOptimizationIgnored(ctx: Context): Boolean = try {
     val pm = ctx.getSystemService(Context.POWER_SERVICE) as? PowerManager
-    val standardIgnored = pm?.isIgnoringBatteryOptimizations(ctx.packageName) == true
-    standardIgnored || PrefsManager.isBatteryIgnored(ctx)
+    pm?.isIgnoringBatteryOptimizations(ctx.packageName) == true
 } catch (e: Exception) {
-    PrefsManager.isBatteryIgnored(ctx)
+    false
 }
 
 /* ─── Helper: fetch installed user apps ─── */
@@ -731,11 +731,19 @@ fun NetCordonApp(
     }
 
     /* ── Logs ── */
-    val logs = remember { mutableStateListOf(
-        "${timestamp()}  I  Shizuku: Binder connected",
-        "${timestamp()}  D  Auth: Permission granted",
-        "${timestamp()}  I  Service: NetCordon monitoring active"
-    )}
+    val logs = remember {
+        val shizukuStatus = when {
+            !ShizukuManager.isShizukuAvailable() -> "${timestamp()}  W  Shizuku: Service not running"
+            !ShizukuManager.hasShizukuPermission() -> "${timestamp()}  W  Shizuku: Permission not granted"
+            else -> "${timestamp()}  I  Shizuku: Binder connected & authorized"
+        }
+        val svcStatus = if (serviceOn) {
+            "${timestamp()}  I  Service: NetCordon monitoring active"
+        } else {
+            "${timestamp()}  W  Service: Firewall paused"
+        }
+        mutableStateListOf(svcStatus, shizukuStatus)
+    }
     fun pushLog(line: String) {
         if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
             logs.add(0, line)
@@ -891,20 +899,6 @@ fun NetCordonApp(
                                         } catch (e: Exception) {
                                             e.printStackTrace()
                                         }
-                                        coroutineScope.launch(Dispatchers.IO) {
-                                            for (app in apps) {
-                                                if (app.isShielded) {
-                                                    ShizukuManager.setAppIsolation(
-                                                        packageName = app.packageName,
-                                                        uid = app.uid,
-                                                        mode = AppIsolationMode.ALLOWED,
-                                                        isForeground = true,
-                                                        blockNotifications = false
-                                                    )
-                                                }
-                                            }
-                                            ShizukuManager.executeCommand("cmd connectivity set-chain3-enabled false")
-                                        }
                                         pushLog("${timestamp()}  W  Service: Master switch OFF — Restrictions paused")
                                     }
                                 },
@@ -979,20 +973,6 @@ fun NetCordonApp(
                                 else ctx.startService(intent)
                             } else {
                                 ctx.startService(intent)
-                                coroutineScope.launch(Dispatchers.IO) {
-                                    for (app in apps) {
-                                        if (app.isShielded) {
-                                            ShizukuManager.setAppIsolation(
-                                                packageName = app.packageName,
-                                                uid = app.uid,
-                                                mode = AppIsolationMode.ALLOWED,
-                                                isForeground = true,
-                                                blockNotifications = false
-                                            )
-                                        }
-                                    }
-                                    ShizukuManager.executeCommand("cmd connectivity set-chain3-enabled false")
-                                }
                             }
                         } catch (e: Exception) {
                             e.printStackTrace()
@@ -1101,9 +1081,25 @@ fun NetCordonApp(
                         val isQuotaExceeded = (quotaBytes > 0L && todayUsedBytes >= quotaBytes)
                         PrefsManager.setAppQuotaBlocked(ctx, pkg, isQuotaExceeded)
 
-                        val effectiveMode = if (isQuotaExceeded) AppIsolationMode.TOTAL_BLACKOUT else mode
+                        val isBlack = (mode == AppIsolationMode.TOTAL_BLACKOUT) || isQuotaExceeded
                         val isSmart = (mode == AppIsolationMode.SMART_SHIELD)
-                        val isBlack = (effectiveMode == AppIsolationMode.TOTAL_BLACKOUT)
+
+                        val isWifiActiveNow = try {
+                            val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as? android.net.ConnectivityManager
+                            val net = cm?.activeNetwork
+                            val caps = if (net != null) cm.getNetworkCapabilities(net) else null
+                            caps?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) == true
+                        } catch (_: Exception) {
+                            false
+                        }
+                        val effectiveMode = PrefsManager.computeEffectiveIsolationMode(
+                            isBlackout = isBlack,
+                            isSmartShield = isSmart,
+                            isWifiBlocked = wifiBlocked,
+                            isDataBlocked = dataBlocked,
+                            isWifiActive = isWifiActiveNow,
+                            isForeground = false
+                        )
 
                         withContext(Dispatchers.Main) {
                             val nextApps = apps.map {
@@ -1120,19 +1116,23 @@ fun NetCordonApp(
                             syncService(nextApps)
                         }
 
-                        val ok = ShizukuManager.setAppIsolation(
-                            packageName = pkg,
-                            uid = uid,
-                            mode = effectiveMode,
-                            isForeground = false,
-                            blockNotifications = blockNotifs
-                        )
-                        val modeLabel = when (effectiveMode) {
-                            AppIsolationMode.ALLOWED -> "Allowed (Internet Active)"
-                            AppIsolationMode.SMART_SHIELD -> "Smart Shield (Cut on close • Resume when open)"
-                            AppIsolationMode.TOTAL_BLACKOUT -> "Total Blackout (0 KB/s offline)"
+                        if (serviceOn) {
+                            val ok = ShizukuManager.setAppIsolation(
+                                packageName = pkg,
+                                uid = uid,
+                                mode = effectiveMode,
+                                isForeground = false,
+                                blockNotifications = if (effectiveMode == AppIsolationMode.ALLOWED) false else blockNotifs
+                            )
+                            val modeLabel = when (effectiveMode) {
+                                AppIsolationMode.ALLOWED -> "Allowed (Internet Active)"
+                                AppIsolationMode.SMART_SHIELD -> "Smart Shield (Cut on close • Resume when open)"
+                                AppIsolationMode.TOTAL_BLACKOUT -> "Total Blackout (0 KB/s offline)"
+                            }
+                            pushLog("${timestamp()}  ${if (ok) "I" else "W"}  Policy: ${curPolicyApp.appName} -> $modeLabel ${if (ok) "✓" else "(Check Shizuku)"}")
+                        } else {
+                            pushLog("${timestamp()}  I  Policy saved: ${curPolicyApp.appName} (Firewall paused)")
                         }
-                        pushLog("${timestamp()}  ${if (ok) "I" else "W"}  Policy: ${curPolicyApp.appName} -> $modeLabel ${if (ok) "✓" else "(Check Shizuku)"}")
                     }
                 }
             )
@@ -4248,7 +4248,7 @@ fun AnalyticsScreen(apps: List<AppInfo>) {
                                     modifier = Modifier.size(28.dp).clip(CircleShape).background(Green.copy(alpha = 0.15f)),
                                     contentAlignment = Alignment.Center
                                 ) { Icon(Icons.Default.Shield, null, tint = Green, modifier = Modifier.size(15.dp)) }
-                                Text("Data Saved", color = Green, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                Text("Est. Data Saved", color = Green, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                             }
                             Spacer(Modifier.height(10.dp))
                             Text(
@@ -4617,6 +4617,19 @@ fun SettingsScreen(
 ) {
     val ctx = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
+    var floatingOn by remember { mutableStateOf(PrefsManager.isFloatingSpeedometerEnabled(ctx)) }
+    var overlayGranted by remember { mutableStateOf(Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.canDrawOverlays(ctx)) }
+    val settingsLifecycle = LocalLifecycleOwner.current
+    DisposableEffect(settingsLifecycle) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                floatingOn = PrefsManager.isFloatingSpeedometerEnabled(ctx)
+                overlayGranted = Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.canDrawOverlays(ctx)
+            }
+        }
+        settingsLifecycle.lifecycle.addObserver(observer)
+        onDispose { settingsLifecycle.lifecycle.removeObserver(observer) }
+    }
     LazyColumn(modifier = Modifier.fillMaxSize().background(BG)) {
 
         // ── 1. Core Engine & System Permissions ──
@@ -4625,6 +4638,7 @@ fun SettingsScreen(
             var showShizukuTestDialog by remember { mutableStateOf(false) }
             var shizukuTestMessage by remember { mutableStateOf("") }
             var shizukuTestSuccess by remember { mutableStateOf(false) }
+            var isTestingShizuku by remember { mutableStateOf(false) }
 
             SettingsCard {
                 Column(
@@ -4716,22 +4730,41 @@ fun SettingsScreen(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        // Test Connection Button
+                        // Test Connection Button (runs live shell check via Shizuku)
                         Button(
                             onClick = {
+                                if (isTestingShizuku) return@Button
                                 val isAvailable = ShizukuManager.isShizukuAvailable()
                                 val hasPerm = ShizukuManager.hasShizukuPermission()
                                 if (isAvailable && hasPerm) {
-                                    shizukuTestSuccess = true
-                                    shizukuTestMessage = "✅ Shizuku Connection Verified!\n\n• Binder Ping: Active & Healthy\n• Permission: Granted (UID 2000 ADB shell)\n• Network Engine: Chain-3 Firewall ready\n• Status: Full protection running smoothly"
+                                    isTestingShizuku = true
+                                    coroutineScope.launch {
+                                        var shellOk = false
+                                        var shellOut = ""
+                                        withContext(Dispatchers.IO) {
+                                            shellOk = ShizukuManager.executeCommand(
+                                                "id -u; cmd connectivity get-chain3-enabled",
+                                                callback = { _, out -> shellOut = out }
+                                            )
+                                        }
+                                        isTestingShizuku = false
+                                        shizukuTestSuccess = shellOk
+                                        shizukuTestMessage = if (shellOk) {
+                                            "Shell verified: $shellOut"
+                                        } else {
+                                            "Shizuku connected, but shell check failed: $shellOut"
+                                        }
+                                        showShizukuTestDialog = true
+                                    }
                                 } else if (isAvailable && !hasPerm) {
                                     shizukuTestSuccess = false
-                                    shizukuTestMessage = "⚠️ Shizuku Service Detected, But Permission Missing!\n\n• Binder Ping: OK\n• Permission: Not Granted\n\nTap 'Authorize' to grant NetCordon permission."
+                                    shizukuTestMessage = "Permission missing — tap Authorize NetCordon."
+                                    showShizukuTestDialog = true
                                 } else {
                                     shizukuTestSuccess = false
-                                    shizukuTestMessage = "❌ Shizuku Service Not Running!\n\n• Binder Ping: Failed\n• Cause: Shizuku is stopped or device rebooted without starting Wireless Debugging.\n\nPlease open the Shizuku app and start the service."
+                                    shizukuTestMessage = "Shizuku service is not running."
+                                    showShizukuTestDialog = true
                                 }
-                                showShizukuTestDialog = true
                             },
                             shape = RoundedCornerShape(10.dp),
                             colors = ButtonDefaults.buttonColors(
@@ -4769,7 +4802,7 @@ fun SettingsScreen(
                                 colors = ButtonDefaults.buttonColors(containerColor = Green),
                                 modifier = Modifier.weight(1f).height(38.dp)
                             ) {
-                                Icon(Icons.Default.Launch, null, tint = OnGreen, modifier = Modifier.size(16.dp))
+                                Icon(Icons.AutoMirrored.Filled.Launch, null, tint = OnGreen, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(6.dp))
                                 Text(
                                     if (ShizukuManager.isShizukuAvailable()) "Authorize" else "Open Shizuku",
@@ -4872,7 +4905,7 @@ fun SettingsScreen(
                                         DiagnosticMetricCard(
                                             icon = Icons.Default.SignalCellularAlt,
                                             label = "Firewall Filter Engine",
-                                            detail = "Chain-3 Network Rules Ready",
+                                            detail = shizukuTestMessage.ifBlank { "Chain-3 Network Rules Ready" },
                                             status = "ACTIVE",
                                             statusColor = Green
                                         )
@@ -4960,7 +4993,7 @@ fun SettingsScreen(
                                     Spacer(Modifier.width(8.dp))
                                     Text("Authorize NetCordon", color = Color.Black, fontSize = 14.sp, fontWeight = FontWeight.Bold)
                                 } else {
-                                    Icon(Icons.Default.Launch, null, tint = OnGreen, modifier = Modifier.size(18.dp))
+                                    Icon(Icons.AutoMirrored.Filled.Launch, null, tint = OnGreen, modifier = Modifier.size(18.dp))
                                     Spacer(Modifier.width(8.dp))
                                     Text("Open Shizuku App", color = OnGreen, fontSize = 14.sp, fontWeight = FontWeight.Bold)
                                 }
@@ -5060,10 +5093,12 @@ fun SettingsScreen(
         item { SecHeader("Tools & App Security") }
         item {
             SettingsCard {
-                var floatingOn by remember { mutableStateOf(PrefsManager.isFloatingSpeedometerEnabled(ctx)) }
                 PrefRow(
                     label = "Floating Speedometer Widget",
-                    sublabel = "Draggable overlay with live Download / Upload speed & active leaker app badge",
+                    sublabel = if (floatingOn && !overlayGranted)
+                        "Overlay permission required — grant Display over other apps"
+                    else
+                        "Draggable overlay with live Download / Upload speed & active leaker app badge",
                     trailing = {
                         NetCordonSwitch(
                             checked = floatingOn,
@@ -5072,13 +5107,15 @@ fun SettingsScreen(
                                 PrefsManager.setFloatingSpeedometerEnabled(ctx, v)
                                 if (v) {
                                     if (Settings.canDrawOverlays(ctx)) {
+                                        overlayGranted = true
                                         FloatingSpeedometerService.start(ctx)
                                     } else {
                                         if (ShizukuManager.hasShizukuPermission()) {
                                             coroutineScope.launch(Dispatchers.IO) {
                                                 ShizukuManager.executeCommand("cmd appops set ${ctx.packageName} SYSTEM_ALERT_WINDOW allow")
                                                 withContext(Dispatchers.Main) {
-                                                    if (Settings.canDrawOverlays(ctx)) {
+                                                    overlayGranted = Settings.canDrawOverlays(ctx)
+                                                    if (overlayGranted) {
                                                         FloatingSpeedometerService.start(ctx)
                                                     } else {
                                                         val intent = Intent(
@@ -5113,8 +5150,19 @@ fun SettingsScreen(
                 HorizontalDivider(color = Div)
                 PrefRow(
                     label = "Lock on Screen Off",
-                    sublabel = "Re-lock NetCordon automatically when screen turns off",
-                    trailing = { NetCordonSwitch(checked = lockOnScreenOff, onCheckedChange = onLockOnScreenOffChange) }
+                    sublabel = if (appLockEnabled)
+                        "Re-lock NetCordon automatically when screen turns off"
+                    else
+                        "Enable Biometric & PIN Lock first",
+                    trailing = {
+                        NetCordonSwitch(
+                            checked = lockOnScreenOff && appLockEnabled,
+                            onCheckedChange = {
+                                if (appLockEnabled) onLockOnScreenOffChange(it)
+                                else onShowToast("Enable Biometric & PIN Lock first")
+                            }
+                        )
+                    }
                 )
             }
         }
@@ -5373,15 +5421,11 @@ fun SettingsScreen(
                                 showImportConfirmDialog = false
                                 val success = PrefsManager.importProfileFromJson(ctx, pendingJsonContent)
                                 if (success) {
+                                    ScheduleReceiver.rescheduleAll(ctx)
+                                    floatingOn = PrefsManager.isFloatingSpeedometerEnabled(ctx)
+                                    if (floatingOn) FloatingSpeedometerService.start(ctx)
+                                    else FloatingSpeedometerService.stop(ctx)
                                     onProfileRestored()
-                                    try {
-                                        val syncIntent = Intent(ctx, AppShieldService::class.java).apply {
-                                            action = AppShieldService.ACTION_UPDATE
-                                        }
-                                        ctx.startService(syncIntent)
-                                    } catch (e: Exception) {
-                                        e.printStackTrace()
-                                    }
                                     backupDialogMessage = "✅ Profile restored successfully! All firewall rules, schedules & quotas have been updated."
                                 } else {
                                     backupDialogMessage = "❌ Failed restoring profile. Check JSON validity."
@@ -5593,15 +5637,11 @@ fun SettingsScreen(
                                 val success = PrefsManager.importProfileFromJson(ctx, textToImport)
                                 showPasteJsonDialog = false
                                 if (success) {
+                                    ScheduleReceiver.rescheduleAll(ctx)
+                                    floatingOn = PrefsManager.isFloatingSpeedometerEnabled(ctx)
+                                    if (floatingOn) FloatingSpeedometerService.start(ctx)
+                                    else FloatingSpeedometerService.stop(ctx)
                                     onProfileRestored()
-                                    try {
-                                        val syncIntent = Intent(ctx, AppShieldService::class.java).apply {
-                                            action = AppShieldService.ACTION_UPDATE
-                                        }
-                                        ctx.startService(syncIntent)
-                                    } catch (e: Exception) {
-                                        e.printStackTrace()
-                                    }
                                     backupDialogMessage = "✅ Profile restored successfully from JSON Studio!"
                                 } else {
                                     backupDialogMessage = "❌ Failed restoring profile. Check JSON validity."
@@ -5759,27 +5799,29 @@ fun SettingsScreen(
             var downloadProgress by remember { mutableFloatStateOf(0f) }
             var downloadStatusText by remember { mutableStateOf("") }
 
+            val currentAppVersion = remember { AppUpdateManager.getCurrentVersion(ctx) }
+            val runUpdateCheck: () -> Unit = {
+                if (!isCheckingUpdate && !isDownloading) {
+                    isCheckingUpdate = true
+                    coroutineScope.launch {
+                        val res = AppUpdateManager.checkForUpdate(ctx)
+                        isCheckingUpdate = false
+                        updateResult = res
+                        when {
+                            res.isUpdateAvailable -> showUpdateDialog = true
+                            res.noReleasePublished -> onShowToast("No GitHub release published yet (Current: ${res.currentVersion})")
+                            res.errorMessage != null -> onShowToast("Update check: ${res.errorMessage}")
+                            else -> onShowToast("You're on the latest version (${res.currentVersion}) 🚀")
+                        }
+                    }
+                }
+            }
+
             SettingsCard {
                 PrefRow(
                     label = "Check for Updates",
-                    sublabel = "Current: v1.0.0 · Detect & install latest release",
-                    onClick = {
-                        if (!isCheckingUpdate && !isDownloading) {
-                            isCheckingUpdate = true
-                            coroutineScope.launch {
-                                val res = AppUpdateManager.checkForUpdate(ctx)
-                                isCheckingUpdate = false
-                                updateResult = res
-                                if (res.isUpdateAvailable) {
-                                    showUpdateDialog = true
-                                } else if (res.errorMessage != null) {
-                                    onShowToast("Update check: ${res.errorMessage}")
-                                } else {
-                                    onShowToast("You're on the latest version (${res.currentVersion}) 🚀")
-                                }
-                            }
-                        }
-                    },
+                    sublabel = "Current: v$currentAppVersion · Detect & install latest release",
+                    onClick = runUpdateCheck,
                     trailing = {
                         if (isCheckingUpdate) {
                             CircularProgressIndicator(
@@ -5789,23 +5831,7 @@ fun SettingsScreen(
                             )
                         } else {
                             OutlinedButton(
-                                onClick = {
-                                    if (!isCheckingUpdate && !isDownloading) {
-                                        isCheckingUpdate = true
-                                        coroutineScope.launch {
-                                            val res = AppUpdateManager.checkForUpdate(ctx)
-                                            isCheckingUpdate = false
-                                            updateResult = res
-                                            if (res.isUpdateAvailable) {
-                                                showUpdateDialog = true
-                                            } else if (res.errorMessage != null) {
-                                                onShowToast("Update check: ${res.errorMessage}")
-                                            } else {
-                                                onShowToast("You're on the latest version (${res.currentVersion}) 🚀")
-                                            }
-                                        }
-                                    }
-                                },
+                                onClick = runUpdateCheck,
                                 shape = RoundedCornerShape(20.dp),
                                 colors = ButtonDefaults.outlinedButtonColors(contentColor = Green),
                                 border = BorderStroke(1.2.dp, Green.copy(alpha = 0.5f)),
@@ -5819,7 +5845,7 @@ fun SettingsScreen(
                 )
                 HorizontalDivider(color = Div)
                 PrefRow(
-                    label = "NetCordon v1.0.0",
+                    label = "NetCordon v$currentAppVersion",
                     sublabel = "Shizuku-powered user app firewall · Rootless Chain-3 architecture"
                 )
                 HorizontalDivider(color = Div)
@@ -5935,6 +5961,7 @@ fun SettingsScreen(
                                 onClick = {
                                     if (info.downloadUrl.endsWith(".apk", ignoreCase = true)) {
                                         isDownloading = true
+                                        downloadProgress = 0f
                                         downloadStatusText = "Downloading APK..."
                                         coroutineScope.launch {
                                             AppUpdateManager.downloadAndInstallApk(

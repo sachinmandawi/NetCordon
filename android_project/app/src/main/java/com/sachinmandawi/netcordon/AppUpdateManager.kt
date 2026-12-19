@@ -21,7 +21,8 @@ data class UpdateCheckResult(
     val releaseNotes: String = "",
     val downloadUrl: String = "",
     val htmlUrl: String = "",
-    val errorMessage: String? = null
+    val errorMessage: String? = null,
+    val noReleasePublished: Boolean = false
 )
 
 object AppUpdateManager {
@@ -44,9 +45,10 @@ object AppUpdateManager {
 
     suspend fun checkForUpdate(context: Context): UpdateCheckResult = withContext(Dispatchers.IO) {
         val currentVersion = getCurrentVersion(context)
+        var conn: HttpURLConnection? = null
         try {
             val url = URL(GITHUB_LATEST_RELEASE_API)
-            val conn = (url.openConnection() as HttpURLConnection).apply {
+            conn = (url.openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
                 setRequestProperty("Accept", "application/vnd.github.v3+json")
                 setRequestProperty("User-Agent", "NetCordon-Android")
@@ -55,6 +57,15 @@ object AppUpdateManager {
             }
 
             val responseCode = conn.responseCode
+            if (responseCode == HttpURLConnection.HTTP_NOT_FOUND) {
+                return@withContext UpdateCheckResult(
+                    isUpdateAvailable = false,
+                    latestVersion = "v$currentVersion",
+                    currentVersion = "v$currentVersion",
+                    htmlUrl = "https://github.com/sachinmandawi/NetCordon/releases",
+                    noReleasePublished = true
+                )
+            }
             if (responseCode != HttpURLConnection.HTTP_OK) {
                 return@withContext UpdateCheckResult(
                     isUpdateAvailable = false,
@@ -106,6 +117,8 @@ object AppUpdateManager {
                 currentVersion = "v$currentVersion",
                 errorMessage = e.localizedMessage ?: "Failed to connect to update server"
             )
+        } finally {
+            conn?.disconnect()
         }
     }
 
@@ -134,36 +147,61 @@ object AppUpdateManager {
         onComplete: () -> Unit,
         onError: (String) -> Unit
     ) = withContext(Dispatchers.IO) {
+        val outputFile = File(context.cacheDir, "NetCordon_latest_update.apk")
+        var realConn: HttpURLConnection? = null
         try {
-            val url = URL(downloadUrl)
-            val conn = (url.openConnection() as HttpURLConnection).apply {
-                connectTimeout = 15000
-                readTimeout = 30000
-                setRequestProperty("User-Agent", "NetCordon-Android")
-                instanceFollowRedirects = true
-            }
-
-            // Handle possible HTTP 302/301 redirects from GitHub releases
-            var realConn = conn
-            val code = conn.responseCode
-            if (code == HttpURLConnection.HTTP_MOVED_PERM || code == HttpURLConnection.HTTP_MOVED_TEMP || code == 307 || code == 308) {
-                val newUrl = conn.getHeaderField("Location")
-                if (!newUrl.isNullOrEmpty()) {
-                    realConn = (URL(newUrl).openConnection() as HttpURLConnection).apply {
-                        connectTimeout = 15000
-                        readTimeout = 30000
-                        setRequestProperty("User-Agent", "NetCordon-Android")
+            var currentUrl = downloadUrl
+            var redirectCount = 0
+            while (redirectCount < 5) {
+                val conn = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 15000
+                    readTimeout = 30000
+                    setRequestProperty("User-Agent", "NetCordon-Android")
+                    instanceFollowRedirects = false
+                }
+                val code = conn.responseCode
+                if (code == HttpURLConnection.HTTP_MOVED_PERM ||
+                    code == HttpURLConnection.HTTP_MOVED_TEMP ||
+                    code == HttpURLConnection.HTTP_SEE_OTHER ||
+                    code == 307 || code == 308
+                ) {
+                    val nextUrl = conn.getHeaderField("Location")
+                    conn.disconnect()
+                    if (nextUrl.isNullOrBlank()) {
+                        withContext(Dispatchers.Main) {
+                            onError("Invalid redirect URL")
+                        }
+                        return@withContext
                     }
+                    currentUrl = URL(URL(currentUrl), nextUrl).toString()
+                    redirectCount++
+                } else {
+                    realConn = conn
+                    break
                 }
             }
 
-            val totalBytes = realConn.contentLength.toLong()
-            val outputFile = File(context.cacheDir, "NetCordon_latest_update.apk")
+            val finalConn = realConn ?: run {
+                withContext(Dispatchers.Main) {
+                    onError("Too many redirects while downloading update")
+                }
+                return@withContext
+            }
+
+            val finalCode = finalConn.responseCode
+            if (finalCode != HttpURLConnection.HTTP_OK) {
+                withContext(Dispatchers.Main) {
+                    onError("Download failed (HTTP $finalCode)")
+                }
+                return@withContext
+            }
+
+            val totalBytes = finalConn.contentLengthLong
             if (outputFile.exists()) {
                 outputFile.delete()
             }
 
-            realConn.inputStream.use { input ->
+            finalConn.inputStream.use { input ->
                 FileOutputStream(outputFile).use { output ->
                     val buffer = ByteArray(8192)
                     var bytesRead: Int
@@ -183,19 +221,28 @@ object AppUpdateManager {
                 }
             }
 
-            withContext(Dispatchers.Main) {
-                onComplete()
+            val installError = withContext(Dispatchers.Main) {
                 installApk(context, outputFile)
             }
+            withContext(Dispatchers.Main) {
+                if (installError == null) {
+                    onComplete()
+                } else {
+                    onError(installError)
+                }
+            }
         } catch (e: Exception) {
+            if (outputFile.exists()) outputFile.delete()
             withContext(Dispatchers.Main) {
                 onError(e.localizedMessage ?: "Download failed")
             }
+        } finally {
+            realConn?.disconnect()
         }
     }
 
-    fun installApk(context: Context, apkFile: File) {
-        try {
+    fun installApk(context: Context, apkFile: File): String? {
+        return try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 if (!context.packageManager.canRequestPackageInstalls()) {
                     val intent = Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES).apply {
@@ -203,7 +250,7 @@ object AppUpdateManager {
                         flags = Intent.FLAG_ACTIVITY_NEW_TASK
                     }
                     context.startActivity(intent)
-                    return
+                    return "Allow 'Install unknown apps' for NetCordon and retry"
                 }
             }
 
@@ -218,8 +265,10 @@ object AppUpdateManager {
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION
             }
             context.startActivity(installIntent)
+            null
         } catch (e: Exception) {
             android.util.Log.e("AppUpdateManager", "Failed to install APK via FileProvider", e)
+            e.localizedMessage ?: "Failed to launch APK installer"
         }
     }
 }

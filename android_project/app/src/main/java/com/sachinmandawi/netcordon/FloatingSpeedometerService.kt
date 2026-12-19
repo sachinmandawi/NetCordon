@@ -243,8 +243,8 @@ class FloatingSpeedometerService : Service() {
         val timeDiff = (currentTimestamp - lastTimestamp) / 1000f
         if (timeDiff <= 0f) return
 
-        val rxDiff = if (currentRx >= lastRxBytes) currentRx - lastRxBytes else 0L
-        val txDiff = if (currentTx >= lastTxBytes) currentTx - lastTxBytes else 0L
+        val rxDiff = if (currentRx >= 0L && lastRxBytes >= 0L && currentRx >= lastRxBytes) currentRx - lastRxBytes else 0L
+        val txDiff = if (currentTx >= 0L && lastTxBytes >= 0L && currentTx >= lastTxBytes) currentTx - lastTxBytes else 0L
 
         val rxSpeed = (rxDiff / timeDiff).toLong()
         val txSpeed = (txDiff / timeDiff).toLong()
@@ -299,8 +299,15 @@ class FloatingSpeedometerService : Service() {
 
     companion object {
         fun start(context: Context) {
-            val intent = Intent(context, FloatingSpeedometerService::class.java)
-            context.startService(intent)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !Settings.canDrawOverlays(context)) {
+                return
+            }
+            try {
+                val intent = Intent(context, FloatingSpeedometerService::class.java)
+                context.startService(intent)
+            } catch (e: Exception) {
+                android.util.Log.w("FloatingSpeedometer", "Unable to start overlay service from current state", e)
+            }
         }
 
         fun stop(context: Context) {
