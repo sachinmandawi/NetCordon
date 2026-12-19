@@ -3,6 +3,7 @@ package com.sachinmandawi.netcordon
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.drawable.GradientDrawable
@@ -35,10 +36,13 @@ class FloatingSpeedometerService : Service() {
 
     private lateinit var speedTextView: TextView
     private lateinit var leakerBadgeView: TextView
+    private lateinit var badgeDrawable: GradientDrawable
     private lateinit var containerLayout: LinearLayout
     private val appNameCache = java.util.concurrent.ConcurrentHashMap<String, String>()
 
     private var leakerRefreshTicks = 0
+    private var isCompact = false
+    private var autoHideLandscape = true
 
     private fun getAppName(packageName: String): String {
         return appNameCache.getOrPut(packageName) {
@@ -51,8 +55,8 @@ class FloatingSpeedometerService : Service() {
                     pm.getApplicationInfo(packageName, 0)
                 }
                 val label = pm.getApplicationLabel(ai).toString()
-                if (label.length > 12) label.take(11) + "…" else label
-            } catch (e: Exception) {
+                if (label.length > 10) label.take(9) + "…" else label
+            } catch (_: Exception) {
                 packageName.substringAfterLast('.').replaceFirstChar { it.uppercase() }
             }
         }
@@ -75,24 +79,64 @@ class FloatingSpeedometerService : Service() {
             return
         }
 
+        isCompact = PrefsManager.isSpeedometerCompact(this)
+        autoHideLandscape = PrefsManager.isSpeedometerAutoHideLandscape(this)
         windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
         initFloatingView()
+        applyOrientationVisibility(resources.configuration.orientation)
         startSpeedMonitoring()
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_REFRESH && ::leakerBadgeView.isInitialized) {
+            isCompact = PrefsManager.isSpeedometerCompact(this)
+            autoHideLandscape = PrefsManager.isSpeedometerAutoHideLandscape(this)
+            leakerBadgeView.visibility = if (isCompact) View.GONE else View.VISIBLE
+            leakerRefreshTicks = 0
+            applyOrientationVisibility(resources.configuration.orientation)
+            updateSpeed()
+        }
+        return START_STICKY
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        applyOrientationVisibility(newConfig.orientation)
+        val params = layoutParams ?: return
+        val view = floatingView ?: return
+        if (view.visibility == View.VISIBLE) {
+            val dm = resources.displayMetrics
+            val margin = (8 * dm.density).toInt()
+            val viewW = if (view.width > 0) view.width else (120 * dm.density).toInt()
+            val maxY = (dm.heightPixels - (64 * dm.density).toInt()).coerceAtLeast(margin)
+            params.x = computeSnappedX(params.x, viewW, dm.widthPixels, margin)
+            params.y = params.y.coerceIn(margin, maxY)
+            try {
+                windowManager?.updateViewLayout(view, params)
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    private fun applyOrientationVisibility(orientation: Int) {
+        val view = floatingView ?: return
+        val shouldHide = autoHideLandscape && orientation == Configuration.ORIENTATION_LANDSCAPE
+        view.visibility = if (shouldHide) View.GONE else View.VISIBLE
     }
 
     private fun initFloatingView() {
         val density = resources.displayMetrics.density
         val dpToPx = { dp: Int -> (dp * density).toInt() }
+        val screenW = resources.displayMetrics.widthPixels
+        val screenH = resources.displayMetrics.heightPixels
 
-        // Root Container
         containerLayout = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dpToPx(12), dpToPx(6), dpToPx(12), dpToPx(6))
-            
-            // AMOLED dark background with sleek neon border
+            setPadding(dpToPx(11), dpToPx(5), dpToPx(11), dpToPx(5))
+
             val bg = GradientDrawable().apply {
-                setColor(Color.parseColor("#E60E1310")) // 90% opacity dark slate
+                setColor(Color.parseColor("#E60B110D"))
                 cornerRadius = dpToPx(18).toFloat()
                 setStroke(dpToPx(1), Color.parseColor("#2E3E34"))
             }
@@ -103,13 +147,12 @@ class FloatingSpeedometerService : Service() {
         val dotView = View(this).apply {
             val dotBg = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
-                setColor(Color.parseColor("#00E676")) // Neon Green
+                setColor(Color.parseColor("#00E676"))
             }
             background = dotBg
-            val dotParams = LinearLayout.LayoutParams(dpToPx(7), dpToPx(7)).apply {
-                marginEnd = dpToPx(8)
+            layoutParams = LinearLayout.LayoutParams(dpToPx(6), dpToPx(6)).apply {
+                marginEnd = dpToPx(7)
             }
-            layoutParams = dotParams
         }
         containerLayout.addView(dotView)
 
@@ -122,37 +165,42 @@ class FloatingSpeedometerService : Service() {
         }
         containerLayout.addView(speedTextView)
 
-        // Leaker Badge / Separator (Shows top blocked app or shield active)
+        // Leaker Badge (background + border dynamically matched to state!)
+        badgeDrawable = GradientDrawable().apply {
+            setColor(Color.parseColor("#2600E676"))
+            cornerRadius = dpToPx(6).toFloat()
+            setStroke(dpToPx(1), Color.parseColor("#4D00E676"))
+        }
         leakerBadgeView = TextView(this).apply {
             text = "SHIELD"
             setTextColor(Color.parseColor("#00E676"))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 9f)
             typeface = android.graphics.Typeface.DEFAULT_BOLD
             setPadding(dpToPx(6), dpToPx(2), dpToPx(6), dpToPx(2))
-            
-            val badgeBg = GradientDrawable().apply {
-                setColor(Color.parseColor("#2600E676"))
-                cornerRadius = dpToPx(6).toFloat()
-                setStroke(dpToPx(1), Color.parseColor("#4D00E676"))
-            }
-            background = badgeBg
-            val badgeParams = LinearLayout.LayoutParams(
+            background = badgeDrawable
+            visibility = if (isCompact) View.GONE else View.VISIBLE
+            layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply {
-                marginStart = dpToPx(8)
+                marginStart = dpToPx(7)
             }
-            layoutParams = badgeParams
         }
         containerLayout.addView(leakerBadgeView)
 
-        // Window Layout Params
         val layoutType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
         } else {
             @Suppress("DEPRECATION")
             WindowManager.LayoutParams.TYPE_PHONE
         }
+
+        val savedPos = PrefsManager.getSpeedometerPosition(this)
+        val margin = dpToPx(8)
+        val defaultX = (screenW - dpToPx(190)).coerceAtLeast(margin)
+        val defaultY = dpToPx(42)
+        val startX = (savedPos?.first ?: defaultX).coerceIn(margin, (screenW - dpToPx(90)).coerceAtLeast(margin))
+        val startY = (savedPos?.second ?: defaultY).coerceIn(margin, (screenH - dpToPx(70)).coerceAtLeast(margin))
 
         layoutParams = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
@@ -162,11 +210,10 @@ class FloatingSpeedometerService : Service() {
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
-            x = dpToPx(20)
-            y = dpToPx(120)
+            x = startX
+            y = startY
         }
 
-        // Draggable touch listener
         setupDragTouchListener()
 
         try {
@@ -185,8 +232,10 @@ class FloatingSpeedometerService : Service() {
         var initialTouchY = 0f
         var isClick = false
 
-        containerLayout.setOnTouchListener { _, event ->
+        containerLayout.setOnTouchListener { view, event ->
             val params = layoutParams ?: return@setOnTouchListener false
+            val dm = resources.displayMetrics
+            val margin = (8 * dm.density).toInt()
             when (event.action) {
                 MotionEvent.ACTION_DOWN -> {
                     initialX = params.x
@@ -199,25 +248,37 @@ class FloatingSpeedometerService : Service() {
                 MotionEvent.ACTION_MOVE -> {
                     val dx = (event.rawX - initialTouchX).toInt()
                     val dy = (event.rawY - initialTouchY).toInt()
-                    if (Math.abs(dx) > 10 || Math.abs(dy) > 10) {
+                    if (kotlin.math.abs(dx) > 10 || kotlin.math.abs(dy) > 10) {
                         isClick = false
                     }
-                    params.x = initialX + dx
-                    params.y = initialY + dy
+                    val maxX = (dm.widthPixels - view.width - margin).coerceAtLeast(margin)
+                    val maxY = (dm.heightPixels - view.height - margin).coerceAtLeast(margin)
+                    params.x = (initialX + dx).coerceIn(margin, maxX)
+                    params.y = (initialY + dy).coerceIn(margin, maxY)
                     try {
                         windowManager?.updateViewLayout(containerLayout, params)
-                    } catch (e: Exception) {
-                        // View may be detached during rapid transition
+                    } catch (_: Exception) {
                     }
                     true
                 }
                 MotionEvent.ACTION_UP -> {
                     if (isClick) {
-                        val launchIntent = packageManager.getLaunchIntentForPackage(packageName)?.apply {
-                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                        try {
+                            val launchIntent = packageManager.getLaunchIntentForPackage(packageName)?.apply {
+                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                            }
+                            if (launchIntent != null) startActivity(launchIntent)
+                        } catch (_: Exception) {
                         }
-                        if (launchIntent != null) {
-                            startActivity(launchIntent)
+                    } else {
+                        // Snap horizontally to nearest edge and persist position
+                        params.x = computeSnappedX(params.x, view.width, dm.widthPixels, margin)
+                        val maxY = (dm.heightPixels - view.height - margin).coerceAtLeast(margin)
+                        params.y = params.y.coerceIn(margin, maxY)
+                        PrefsManager.saveSpeedometerPosition(this@FloatingSpeedometerService, params.x, params.y)
+                        try {
+                            windowManager?.updateViewLayout(containerLayout, params)
+                        } catch (_: Exception) {
                         }
                     }
                     true
@@ -236,6 +297,8 @@ class FloatingSpeedometerService : Service() {
     }
 
     private fun updateSpeed() {
+        if (floatingView?.visibility == View.GONE) return
+
         val currentRx = TrafficStats.getTotalRxBytes()
         val currentTx = TrafficStats.getTotalTxBytes()
         val currentTimestamp = System.currentTimeMillis()
@@ -255,21 +318,22 @@ class FloatingSpeedometerService : Service() {
 
         speedTextView.text = "↓ ${formatSpeed(rxSpeed)}  ↑ ${formatSpeed(txSpeed)}"
 
-        if (leakerRefreshTicks % 5 == 0) {
+        if (!isCompact && leakerRefreshTicks % 5 == 0) {
+            val density = resources.displayMetrics.density
+            val strokePx = (1 * density).toInt().coerceAtLeast(1)
             val topLeakers = PrefsManager.getTodayBlockedAttempts(this)
-            if (topLeakers.isNotEmpty()) {
-                val topApp = topLeakers.maxByOrNull { it.value }
-                if (topApp != null && topApp.value > 0) {
-                    val appLabel = getAppName(topApp.key)
-                    leakerBadgeView.text = "🚨 $appLabel (${topApp.value})"
-                    leakerBadgeView.setTextColor(Color.parseColor("#FF5252"))
-                } else {
-                    leakerBadgeView.text = "🛡️ SHIELD"
-                    leakerBadgeView.setTextColor(Color.parseColor("#00E676"))
-                }
+            val topApp = topLeakers.maxByOrNull { it.value }
+            if (topApp != null && topApp.value > 0) {
+                val appLabel = getAppName(topApp.key)
+                leakerBadgeView.text = "$appLabel · ${topApp.value}"
+                leakerBadgeView.setTextColor(Color.parseColor("#FF6B6B"))
+                badgeDrawable.setColor(Color.parseColor("#2BFF5252"))
+                badgeDrawable.setStroke(strokePx, Color.parseColor("#66FF5252"))
             } else {
-                leakerBadgeView.text = "🛡️ SHIELD"
+                leakerBadgeView.text = "SHIELD"
                 leakerBadgeView.setTextColor(Color.parseColor("#00E676"))
+                badgeDrawable.setColor(Color.parseColor("#2600E676"))
+                badgeDrawable.setStroke(strokePx, Color.parseColor("#4D00E676"))
             }
         }
         leakerRefreshTicks++
@@ -290,14 +354,24 @@ class FloatingSpeedometerService : Service() {
         if (floatingView != null) {
             try {
                 windowManager?.removeView(floatingView)
-            } catch (e: Exception) {
-                e.printStackTrace()
+            } catch (_: Exception) {
             }
             floatingView = null
         }
     }
 
     companion object {
+        const val ACTION_REFRESH = "com.sachinmandawi.netcordon.SPEEDOMETER_REFRESH"
+
+        internal fun computeSnappedX(currentX: Int, viewWidth: Int, screenWidth: Int, marginPx: Int): Int {
+            val center = currentX + (viewWidth / 2)
+            return if (center < screenWidth / 2) {
+                marginPx
+            } else {
+                (screenWidth - viewWidth - marginPx).coerceAtLeast(marginPx)
+            }
+        }
+
         fun start(context: Context) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !Settings.canDrawOverlays(context)) {
                 return
@@ -310,9 +384,23 @@ class FloatingSpeedometerService : Service() {
             }
         }
 
+        fun refresh(context: Context) {
+            if (!PrefsManager.isFloatingSpeedometerEnabled(context)) return
+            try {
+                val intent = Intent(context, FloatingSpeedometerService::class.java).apply {
+                    action = ACTION_REFRESH
+                }
+                context.startService(intent)
+            } catch (_: Exception) {
+            }
+        }
+
         fun stop(context: Context) {
-            val intent = Intent(context, FloatingSpeedometerService::class.java)
-            context.stopService(intent)
+            try {
+                val intent = Intent(context, FloatingSpeedometerService::class.java)
+                context.stopService(intent)
+            } catch (_: Exception) {
+            }
         }
     }
 }

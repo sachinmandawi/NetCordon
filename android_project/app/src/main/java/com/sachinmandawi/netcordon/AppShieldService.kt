@@ -41,11 +41,36 @@ class AppShieldService : Service() {
 
             checkBackgroundLeaks()
             checkDailyQuotas()
+            checkChain3Watchdog()
             handler.postDelayed(this, 500) // Poll on worker thread
         }
     }
 
     private var leakCheckTicks = 0
+    private var chain3WatchdogTicks = 0
+
+    private fun checkChain3Watchdog() {
+        chain3WatchdogTicks++
+        // Check every 60 seconds (120 ticks of 500ms)
+        if (chain3WatchdogTicks < 120) return
+        chain3WatchdogTicks = 0
+
+        if (!isRunning || shieldedPackages.isEmpty()) return
+        if (!ShizukuManager.isShizukuAvailable() || !ShizukuManager.hasShizukuPermission()) return
+
+        val enabled = ShizukuManager.isChain3Enabled()
+        if (enabled == false) {
+            val restored = ShizukuManager.ensureChain3Enabled()
+            PersistentLogManager.append(
+                this,
+                if (restored) "W" else "E",
+                "Watchdog: Chain-3 was disabled — ${if (restored) "re-enabled automatically" else "failed to re-enable"}"
+            )
+            if (restored) {
+                reapplyAllGranularRules()
+            }
+        }
+    }
 
     private fun getAppLabel(packageName: String): String {
         return try {
@@ -168,6 +193,7 @@ class AppShieldService : Service() {
             val savedWifi = PrefsManager.getWifiBlockedPackages(this)
             val savedData = PrefsManager.getDataBlockedPackages(this)
             val savedBlackout = PrefsManager.getBlackoutPackages(this)
+            val strictBg = PrefsManager.getStrictBackgroundPackages(this)
             val allowedRules = mutableListOf<ShizukuManager.BatchAppRule>()
             val restrictedRules = mutableListOf<ShizukuManager.BatchAppRule>()
             for (pkg in unblocked) {
@@ -181,7 +207,13 @@ class AppShieldService : Service() {
                     isWifiActive = isWifi,
                     isForeground = isFg
                 )
-                val rule = ShizukuManager.BatchAppRule(pkg, uid, mode, isForeground = isFg)
+                val rule = ShizukuManager.BatchAppRule(
+                    packageName = pkg,
+                    uid = uid,
+                    mode = mode,
+                    isForeground = isFg,
+                    strictBackground = strictBg.contains(pkg)
+                )
                 if (mode == AppIsolationMode.ALLOWED) allowedRules.add(rule) else restrictedRules.add(rule)
             }
             if (allowedRules.isNotEmpty()) {
@@ -198,6 +230,7 @@ class AppShieldService : Service() {
 
         val (startTime, endTime) = DataUsageManager.getTimeRange("today")
         val quotaBlocked = PrefsManager.getQuotaBlockedPackages(this)
+        val quotaWarned = PrefsManager.getQuotaWarnedPackages(this)
 
         for ((pkg, quotaBytes) in quotas) {
             if (quotaBytes <= 0L || quotaBlocked.contains(pkg)) continue
@@ -212,9 +245,35 @@ class AppShieldService : Service() {
                 shieldedPackages.add(pkg)
                 PrefsManager.saveShieldedPackages(this, shieldedPackages)
                 ShizukuManager.setAppIsolation(pkg, uid, AppIsolationMode.TOTAL_BLACKOUT, isForeground = false, blockNotifications = PrefsManager.isBlockNotifications(this))
+                PersistentLogManager.append(this, "W", "Quota: ${getAppLabel(pkg)} hit ${DataUsageManager.formatBytes(quotaBytes)} — Blackout applied")
                 dispatchQuotaNotification(pkg, totalBytesToday, quotaBytes)
+            } else if (!quotaWarned.contains(pkg) && PrefsManager.isQuotaWarningReached(totalBytesToday, quotaBytes)) {
+                PrefsManager.markQuotaWarned(this, pkg)
+                PersistentLogManager.append(this, "W", "Quota: ${getAppLabel(pkg)} reached 80% (${DataUsageManager.formatBytes(totalBytesToday)} / ${DataUsageManager.formatBytes(quotaBytes)})")
+                dispatchQuotaWarningNotification(pkg, totalBytesToday, quotaBytes)
             }
         }
+    }
+
+    private fun dispatchQuotaWarningNotification(packageName: String, usedBytes: Long, quotaBytes: Long) {
+        val appName = getAppLabel(packageName)
+        val openAppPI = PendingIntent.getActivity(
+            this,
+            (packageName + "_qw_open").hashCode(),
+            Intent(this, MainActivity::class.java).apply { flags = Intent.FLAG_ACTIVITY_SINGLE_TOP },
+            PendingIntent.FLAG_IMMUTABLE
+        )
+        val notification = NotificationCompat.Builder(this, LEAK_CHANNEL_ID)
+            .setContentTitle("80% Daily Data Used: $appName")
+            .setContentText("Used ${DataUsageManager.formatBytes(usedBytes)} of ${DataUsageManager.formatBytes(quotaBytes)} limit today.")
+            .setSmallIcon(R.drawable.ic_notification)
+            .setColor(0xFFFFB300.toInt())
+            .setContentIntent(openAppPI)
+            .setAutoCancel(true)
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .build()
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        nm.notify((packageName + "_quota_warn").hashCode(), notification)
     }
 
     private fun dispatchQuotaNotification(packageName: String, usedBytes: Long, quotaBytes: Long) {
@@ -280,6 +339,7 @@ class AppShieldService : Service() {
                             val savedData = PrefsManager.getDataBlockedPackages(this@AppShieldService)
                             val savedBlackout = PrefsManager.getBlackoutPackages(this@AppShieldService)
                             val quotaBlocked = PrefsManager.getQuotaBlockedPackages(this@AppShieldService)
+                            val strictBg = PrefsManager.getStrictBackgroundPackages(this@AppShieldService)
                             val batch = mutableListOf<ShizukuManager.BatchAppRule>()
                             for (pkg in shieldedPackages) {
                                 val uid = packageUidMap[pkg] ?: PrefsManager.getPackageUidMap(this@AppShieldService)[pkg] ?: continue
@@ -296,7 +356,15 @@ class AppShieldService : Service() {
                                 } else {
                                     AppIsolationMode.SMART_SHIELD
                                 }
-                                batch.add(ShizukuManager.BatchAppRule(pkg, uid, screenOffMode, isForeground = false))
+                                batch.add(
+                                    ShizukuManager.BatchAppRule(
+                                        packageName = pkg,
+                                        uid = uid,
+                                        mode = screenOffMode,
+                                        isForeground = false,
+                                        strictBackground = strictBg.contains(pkg)
+                                    )
+                                )
                             }
                             if (batch.isNotEmpty()) {
                                 ShizukuManager.applyBatchIsolationRules(batch, blockNotifications = blockNotifs)
@@ -304,6 +372,15 @@ class AppShieldService : Service() {
                         }
                     }
                     Intent.ACTION_USER_PRESENT, Intent.ACTION_SCREEN_ON -> {
+                        if (isRunning && shieldedPackages.isNotEmpty() && ShizukuManager.hasShizukuPermission()) {
+                            if (ShizukuManager.isChain3Enabled() == false) {
+                                val ok = ShizukuManager.ensureChain3Enabled()
+                                if (ok) {
+                                    PersistentLogManager.append(this@AppShieldService, "W", "Watchdog: Chain-3 restored on wake")
+                                    reapplyAllGranularRules()
+                                }
+                            }
+                        }
                         val currentForeground = getForegroundPackageName()
                         if (currentForeground.isNotEmpty()) {
                             val prevApp = lastForegroundPackage
@@ -358,6 +435,63 @@ class AppShieldService : Service() {
         }
     }
 
+    private val packageAddedReceiver = object : android.content.BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action != Intent.ACTION_PACKAGE_ADDED) return
+            if (intent.getBooleanExtra(Intent.EXTRA_REPLACING, false)) return
+            if (!PrefsManager.isNewAppAlertsEnabled(this@AppShieldService)) return
+            val pkg = intent.data?.schemeSpecificPart ?: return
+            if (pkg == packageName) return
+            handler.post {
+                try {
+                    val uid = packageManager.getApplicationInfo(pkg, 0).uid
+                    packageUidMap[pkg] = uid
+                    PrefsManager.savePackageUidMap(this@AppShieldService, packageUidMap)
+                    PersistentLogManager.append(this@AppShieldService, "I", "New app installed: ${getAppLabel(pkg)} ($pkg)")
+                    dispatchNewAppNotification(pkg, uid)
+                } catch (_: Exception) {
+                }
+            }
+        }
+    }
+
+    private fun dispatchNewAppNotification(pkg: String, uid: Int) {
+        val appName = getAppLabel(pkg)
+        fun actionPI(actionName: String, suffix: String): PendingIntent {
+            val i = Intent(this, AppShieldService::class.java).apply {
+                action = actionName
+                putExtra(EXTRA_PACKAGE, pkg)
+                putExtra(EXTRA_UID, uid)
+            }
+            return PendingIntent.getService(
+                this,
+                (pkg + suffix).hashCode(),
+                i,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+        }
+        val openPI = PendingIntent.getActivity(
+            this,
+            (pkg + "_new_open").hashCode(),
+            Intent(this, MainActivity::class.java).apply { flags = Intent.FLAG_ACTIVITY_SINGLE_TOP },
+            PendingIntent.FLAG_IMMUTABLE
+        )
+        val notification = NotificationCompat.Builder(this, LEAK_CHANNEL_ID)
+            .setContentTitle("New App Installed: $appName")
+            .setContentText("Choose network access rule for $appName")
+            .setSmallIcon(R.drawable.ic_notification)
+            .setColor(0xFF00C853.toInt())
+            .setContentIntent(openPI)
+            .setAutoCancel(true)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .addAction(0, "Allow", actionPI(ACTION_NEW_APP_ALLOW, "_na_allow"))
+            .addAction(0, "Shield", actionPI(ACTION_NEW_APP_SHIELD, "_na_shield"))
+            .addAction(0, "Blackout", actionPI(ACTION_NEW_APP_BLACKOUT, "_na_block"))
+            .build()
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        nm.notify((pkg + "_newapp").hashCode(), notification)
+    }
+
     override fun onCreate() {
         super.onCreate()
         workerThread = HandlerThread("AppShieldWorker").apply { start() }
@@ -375,6 +509,19 @@ class AppShieldService : Service() {
             filter,
             androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED
         )
+        try {
+            val pkgFilter = android.content.IntentFilter(Intent.ACTION_PACKAGE_ADDED).apply {
+                addDataScheme("package")
+            }
+            androidx.core.content.ContextCompat.registerReceiver(
+                this,
+                packageAddedReceiver,
+                pkgFilter,
+                androidx.core.content.ContextCompat.RECEIVER_EXPORTED
+            )
+        } catch (e: Exception) {
+            Log.e(TAG, "Error registering packageAddedReceiver", e)
+        }
         try {
             val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? android.net.ConnectivityManager
             val request = android.net.NetworkRequest.Builder()
@@ -400,6 +547,10 @@ class AppShieldService : Service() {
         } catch (e: Exception) {
             e.printStackTrace()
         }
+        try {
+            unregisterReceiver(packageAddedReceiver)
+        } catch (_: Exception) {
+        }
         if (::workerThread.isInitialized) {
             handler.removeCallbacksAndMessages(null)
             workerThread.quitSafely()
@@ -423,6 +574,45 @@ class AppShieldService : Service() {
         updateForegroundNotification()
 
         val action = intent?.action
+        if (action == ACTION_NEW_APP_ALLOW || action == ACTION_NEW_APP_SHIELD || action == ACTION_NEW_APP_BLACKOUT) {
+            val pkg = intent.getStringExtra(EXTRA_PACKAGE)
+            val passedUid = intent.getIntExtra(EXTRA_UID, -1)
+            if (pkg != null) {
+                val chosenMode = when (action) {
+                    ACTION_NEW_APP_BLACKOUT -> AppIsolationMode.TOTAL_BLACKOUT
+                    ACTION_NEW_APP_SHIELD -> AppIsolationMode.SMART_SHIELD
+                    else -> AppIsolationMode.ALLOWED
+                }
+                handler.post {
+                    PrefsManager.setAppIsolationMode(this@AppShieldService, pkg, chosenMode)
+                    if (chosenMode == AppIsolationMode.ALLOWED) {
+                        shieldedPackages.remove(pkg)
+                    } else {
+                        shieldedPackages.add(pkg)
+                    }
+                    PrefsManager.saveShieldedPackages(this@AppShieldService, shieldedPackages)
+                    val uid = if (passedUid > 0) passedUid else packageUidMap[pkg] ?: PrefsManager.getPackageUidMap(this@AppShieldService)[pkg]
+                    if (uid != null) {
+                        packageUidMap[pkg] = uid
+                        val blockNotifs = if (chosenMode == AppIsolationMode.ALLOWED) false else PrefsManager.isBlockNotifications(this@AppShieldService)
+                        ShizukuManager.setAppIsolation(
+                            pkg,
+                            uid,
+                            chosenMode,
+                            isForeground = (chosenMode == AppIsolationMode.ALLOWED),
+                            blockNotifications = blockNotifs,
+                            strictBackgroundChain3 = PrefsManager.isAppStrictBackground(this@AppShieldService, pkg)
+                        )
+                    }
+                    PrefsManager.saveAutoBackup(this@AppShieldService)
+                    PersistentLogManager.append(this@AppShieldService, "I", "New app rule: ${getAppLabel(pkg)} -> $chosenMode")
+                    val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                    nm.cancel((pkg + "_newapp").hashCode())
+                }
+            }
+            return START_STICKY
+        }
+
         if (action == ACTION_QUICK_BLACKOUT) {
             val pkg = intent.getStringExtra(EXTRA_PACKAGE)
             if (pkg != null) {
@@ -435,6 +625,8 @@ class AppShieldService : Service() {
                         packageUidMap[pkg] = uid
                         ShizukuManager.setAppIsolation(pkg, uid, AppIsolationMode.TOTAL_BLACKOUT, isForeground = false, blockNotifications = true)
                     }
+                    PrefsManager.saveAutoBackup(this@AppShieldService)
+                    PersistentLogManager.append(this@AppShieldService, "W", "Quick Blackout: ${getAppLabel(pkg)}")
                     val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
                     nm.cancel(pkg.hashCode())
                 }
@@ -479,8 +671,10 @@ class AppShieldService : Service() {
                             uid,
                             mode,
                             isForeground = isFg,
-                            blockNotifications = if (mode == AppIsolationMode.ALLOWED) false else blockNotifs
+                            blockNotifications = if (mode == AppIsolationMode.ALLOWED) false else blockNotifs,
+                            strictBackgroundChain3 = PrefsManager.isAppStrictBackground(this@AppShieldService, pkg)
                         )
+                        PrefsManager.saveAutoBackup(this@AppShieldService)
                     }
                     val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
                     nm.cancel((pkg + "_quota").hashCode())
@@ -516,7 +710,9 @@ class AppShieldService : Service() {
                 isRunning = true
                 handler.post(checkForegroundRunnable)
                 Log.d(TAG, "AppShieldService started monitoring ${shieldedPackages.size} apps.")
+                PersistentLogManager.append(this, "I", "Service: Monitoring ${shieldedPackages.size} restricted app(s)")
             }
+            NetCordonTileService.requestTileRefresh(this)
         } else if (action == ACTION_STOP) {
             stopMonitoring()
         }
@@ -540,6 +736,7 @@ class AppShieldService : Service() {
             val savedData = PrefsManager.getDataBlockedPackages(this)
             val savedBlackout = PrefsManager.getBlackoutPackages(this)
             val quotaBlocked = PrefsManager.getQuotaBlockedPackages(this)
+            val strictBg = PrefsManager.getStrictBackgroundPackages(this)
 
             val allowedRules = mutableListOf<ShizukuManager.BatchAppRule>()
             val restrictedRules = mutableListOf<ShizukuManager.BatchAppRule>()
@@ -561,7 +758,13 @@ class AppShieldService : Service() {
                     isForeground = isForeground
                 )
 
-                val rule = ShizukuManager.BatchAppRule(pkg, uid, mode, isForeground)
+                val rule = ShizukuManager.BatchAppRule(
+                    packageName = pkg,
+                    uid = uid,
+                    mode = mode,
+                    isForeground = isForeground,
+                    strictBackground = strictBg.contains(pkg)
+                )
                 if (mode == AppIsolationMode.ALLOWED) {
                     allowedRules.add(rule)
                 } else {
@@ -620,7 +823,8 @@ class AppShieldService : Service() {
                 uid = uid,
                 mode = mode,
                 isForeground = isForeground,
-                blockNotifications = if (mode == AppIsolationMode.ALLOWED) false else blockNotifs
+                blockNotifications = if (mode == AppIsolationMode.ALLOWED) false else blockNotifs,
+                strictBackgroundChain3 = PrefsManager.isAppStrictBackground(this, pkg)
             )
             Log.d(TAG, "SmartShield Event: $pkg [Foreground: $isForeground] -> $mode")
         }
@@ -701,6 +905,7 @@ class AppShieldService : Service() {
         }.start()
 
         stopForeground(STOP_FOREGROUND_REMOVE)
+        NetCordonTileService.requestTileRefresh(this)
         stopSelf()
     }
 
@@ -776,9 +981,13 @@ class AppShieldService : Service() {
         const val ACTION_QUICK_BLACKOUT = "com.sachinmandawi.netcordon.QUICK_BLACKOUT"
         const val ACTION_DISMISS        = "com.sachinmandawi.netcordon.DISMISS_ALERT"
         const val ACTION_EXTEND_QUOTA   = "com.sachinmandawi.netcordon.EXTEND_QUOTA"
+        const val ACTION_NEW_APP_ALLOW    = "com.sachinmandawi.netcordon.NEW_APP_ALLOW"
+        const val ACTION_NEW_APP_SHIELD   = "com.sachinmandawi.netcordon.NEW_APP_SHIELD"
+        const val ACTION_NEW_APP_BLACKOUT = "com.sachinmandawi.netcordon.NEW_APP_BLACKOUT"
         const val EXTRA_PACKAGES = "extra_packages"
         const val EXTRA_UIDS     = "extra_uids"
         const val EXTRA_PACKAGE  = "extra_package"
+        const val EXTRA_UID      = "extra_uid"
         private const val LEAK_CHANNEL_ID = "netcordon_leak_channel"
     }
 }

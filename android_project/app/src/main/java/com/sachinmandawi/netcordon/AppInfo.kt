@@ -12,7 +12,9 @@ data class AppInfo(
     var isBlackout: Boolean = false,
     var isSmartShield: Boolean = false,
     var currentPolicy: Int = 0, // 0 = ALLOW (Internet ON), 1 = REJECT_ALL (Internet OFF)
-    var dailyQuotaBytes: Long = 0L
+    var dailyQuotaBytes: Long = 0L,
+    var strictBackground: Boolean = false,
+    var todayBytes: Long = 0L
 ) {
     val isShielded: Boolean get() = isSmartShield || wifiBlocked || dataBlocked || isBlackout
     val baseIsolationMode: AppIsolationMode get() = when {

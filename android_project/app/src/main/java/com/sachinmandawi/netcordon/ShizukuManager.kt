@@ -153,11 +153,38 @@ object ShizukuManager {
         return executeCommand(cmds.joinToString("; "))
     }
 
+    fun isChain3Enabled(): Boolean? {
+        if (!hasShizukuPermission()) return null
+        var result: Boolean? = null
+        executeCommand(
+            "cmd connectivity get-chain3-enabled",
+            callback = { ok, output ->
+                if (ok) {
+                    val norm = output.trim().lowercase()
+                    result = when {
+                        norm.contains("enabled") -> true
+                        norm.contains("disabled") -> false
+                        else -> null
+                    }
+                }
+            },
+            timeoutMs = 3_000L
+        )
+        return result
+    }
+
+    fun ensureChain3Enabled(): Boolean {
+        val current = isChain3Enabled()
+        if (current == true) return true
+        return executeCommand("cmd connectivity set-chain3-enabled true", timeoutMs = 4_000L)
+    }
+
     data class BatchAppRule(
         val packageName: String,
         val uid: Int,
         val mode: AppIsolationMode,
-        val isForeground: Boolean = false
+        val isForeground: Boolean = false,
+        val strictBackground: Boolean = false
     )
 
     fun buildAppIsolationCommands(
@@ -166,7 +193,8 @@ object ShizukuManager {
         mode: AppIsolationMode,
         isForeground: Boolean = false,
         blockNotifications: Boolean = true,
-        includeChain3Enable: Boolean = true
+        includeChain3Enable: Boolean = true,
+        strictBackgroundChain3: Boolean = false
     ): List<String> {
         val commands = mutableListOf<String>()
 
@@ -205,7 +233,10 @@ object ShizukuManager {
                     commands.add("cmd appops set $packageName ACCESS_NOTIFICATIONS allow")
                     commands.add("if [ \"$(id -u)\" = \"0\" ]; then iptables -D OUTPUT -m owner --uid-owner $uid -j DROP 2>/dev/null; ip6tables -D OUTPUT -m owner --uid-owner $uid -j DROP 2>/dev/null; fi")
                 } else {
-                    commands.add("cmd connectivity set-package-networking-enabled true $packageName")
+                    if (strictBackgroundChain3 && includeChain3Enable) {
+                        commands.add("cmd connectivity set-chain3-enabled true")
+                    }
+                    commands.add("cmd connectivity set-package-networking-enabled ${if (strictBackgroundChain3) "false" else "true"} $packageName")
                     commands.add("if [ \"$(id -u)\" = \"0\" ]; then iptables -D OUTPUT -m owner --uid-owner $uid -j DROP 2>/dev/null; ip6tables -D OUTPUT -m owner --uid-owner $uid -j DROP 2>/dev/null; fi")
                     commands.add("cmd netpolicy add restrict-background-blacklist $uid")
                     commands.add("cmd appops set $packageName RUN_IN_BACKGROUND ignore")
@@ -255,7 +286,8 @@ object ShizukuManager {
                     mode = rule.mode,
                     isForeground = rule.isForeground,
                     blockNotifications = blockNotifications,
-                    includeChain3Enable = false
+                    includeChain3Enable = false,
+                    strictBackgroundChain3 = rule.strictBackground
                 )
             )
         }
@@ -276,7 +308,8 @@ object ShizukuManager {
         uid: Int,
         mode: AppIsolationMode,
         isForeground: Boolean = false,
-        blockNotifications: Boolean = true
+        blockNotifications: Boolean = true,
+        strictBackgroundChain3: Boolean = false
     ): Boolean {
         val commands = buildAppIsolationCommands(
             packageName = packageName,
@@ -284,7 +317,8 @@ object ShizukuManager {
             mode = mode,
             isForeground = isForeground,
             blockNotifications = blockNotifications,
-            includeChain3Enable = true
+            includeChain3Enable = true,
+            strictBackgroundChain3 = strictBackgroundChain3
         )
         return executeCommand(commands.joinToString("; "))
     }

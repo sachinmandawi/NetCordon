@@ -40,6 +40,18 @@ object PrefsManager {
     private const val KEY_SMART_SHIELD_PACKAGES = "smart_shield_packages"
     private const val KEY_SHIELDED_PACKAGES     = "shielded_packages"
     private const val KEY_BASE_FIREWALL_MODES   = "base_firewall_modes"
+    private const val KEY_STRICT_BG_PACKAGES    = "strict_background_packages"
+    private const val KEY_NEW_APP_ALERTS        = "new_app_alerts_enabled"
+    private const val KEY_QUOTA_WARNED_PACKAGES = "quota_warned_packages"
+    private const val KEY_QUOTA_WARNED_DATE     = "quota_warned_date"
+    private const val KEY_SPEED_COMPACT         = "speedometer_compact_mode"
+    private const val KEY_SPEED_POS_X           = "speedometer_pos_x"
+    private const val KEY_SPEED_POS_Y           = "speedometer_pos_y"
+    private const val KEY_SPEED_AUTOHIDE_LAND   = "speedometer_autohide_landscape"
+    private const val KEY_AMOLED_MODE           = "amoled_mode_enabled"
+    private const val KEY_DYNAMIC_COLOR         = "dynamic_color_enabled"
+    private const val KEY_AUTO_BACKUP_TIME      = "auto_backup_timestamp"
+    private const val AUTO_BACKUP_FILE          = "auto_backup_profile.json"
 
     private fun getPrefs(context: Context): SharedPreferences {
         return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -209,7 +221,7 @@ object PrefsManager {
         getPrefs(context).edit().putString(KEY_PRIVILEGE, privilege).apply()
     }
 
-    /* ── Theme Mode (Dark / Light) ── */
+    /* ── Theme Mode (Dark / Light / AMOLED / Dynamic Color) ── */
     fun isDarkMode(context: Context): Boolean {
         // Default to false (Light Mode) as requested
         return getPrefs(context).getBoolean(KEY_DARK_MODE, false)
@@ -217,6 +229,50 @@ object PrefsManager {
 
     fun setDarkMode(context: Context, enabled: Boolean) {
         getPrefs(context).edit().putBoolean(KEY_DARK_MODE, enabled).apply()
+    }
+
+    fun isAmoledMode(context: Context): Boolean {
+        return getPrefs(context).getBoolean(KEY_AMOLED_MODE, false)
+    }
+
+    fun setAmoledMode(context: Context, enabled: Boolean) {
+        getPrefs(context).edit().putBoolean(KEY_AMOLED_MODE, enabled).apply()
+    }
+
+    fun isDynamicColorEnabled(context: Context): Boolean {
+        return getPrefs(context).getBoolean(KEY_DYNAMIC_COLOR, false)
+    }
+
+    fun setDynamicColorEnabled(context: Context, enabled: Boolean) {
+        getPrefs(context).edit().putBoolean(KEY_DYNAMIC_COLOR, enabled).apply()
+    }
+
+    /* ── Strict Background Chain-3 Mode (Blocks even FCM push while closed) ── */
+    fun getStrictBackgroundPackages(context: Context): Set<String> {
+        return getPrefs(context).getStringSet(KEY_STRICT_BG_PACKAGES, emptySet()) ?: emptySet()
+    }
+
+    fun saveStrictBackgroundPackages(context: Context, packages: Set<String>) {
+        getPrefs(context).edit().putStringSet(KEY_STRICT_BG_PACKAGES, HashSet(packages)).apply()
+    }
+
+    fun setAppStrictBackground(context: Context, packageName: String, enabled: Boolean) {
+        val set = getStrictBackgroundPackages(context).toMutableSet()
+        if (enabled) set.add(packageName) else set.remove(packageName)
+        saveStrictBackgroundPackages(context, set)
+    }
+
+    fun isAppStrictBackground(context: Context, packageName: String): Boolean {
+        return getStrictBackgroundPackages(context).contains(packageName)
+    }
+
+    /* ── Auto-Shield New App Install Alerts ── */
+    fun isNewAppAlertsEnabled(context: Context): Boolean {
+        return getPrefs(context).getBoolean(KEY_NEW_APP_ALERTS, false)
+    }
+
+    fun setNewAppAlertsEnabled(context: Context, enabled: Boolean) {
+        getPrefs(context).edit().putBoolean(KEY_NEW_APP_ALERTS, enabled).apply()
     }
 
     /* ── Biometric / PIN App Lock ── */
@@ -441,6 +497,7 @@ object PrefsManager {
                 array.put(obj)
             }
             getPrefs(context).edit().putString(KEY_SCHEDULES, array.toString()).apply()
+            saveAutoBackupAsync(context)
         } catch (e: Exception) {
             e.printStackTrace()
         }
@@ -566,6 +623,41 @@ object PrefsManager {
         getPrefs(context).edit().putStringSet(KEY_QUOTA_BLOCKED_PACKAGES, set).apply()
     }
 
+    fun getQuotaWarnedPackages(context: Context): Set<String> {
+        val prefs = getPrefs(context)
+        val today = getTodayDateString()
+        if (prefs.getString(KEY_QUOTA_WARNED_DATE, "") != today) return emptySet()
+        return prefs.getStringSet(KEY_QUOTA_WARNED_PACKAGES, emptySet()) ?: emptySet()
+    }
+
+    fun markQuotaWarned(context: Context, packageName: String) {
+        val prefs = getPrefs(context)
+        val today = getTodayDateString()
+        val current = if (prefs.getString(KEY_QUOTA_WARNED_DATE, "") == today) {
+            (prefs.getStringSet(KEY_QUOTA_WARNED_PACKAGES, emptySet()) ?: emptySet()).toMutableSet()
+        } else {
+            mutableSetOf()
+        }
+        current.add(packageName)
+        prefs.edit()
+            .putString(KEY_QUOTA_WARNED_DATE, today)
+            .putStringSet(KEY_QUOTA_WARNED_PACKAGES, current)
+            .apply()
+    }
+
+    fun isQuotaWarningReached(usedBytes: Long, quotaBytes: Long, ratio: Double = 0.80): Boolean {
+        if (quotaBytes <= 0L) return false
+        return usedBytes >= (quotaBytes * ratio).toLong() && usedBytes < quotaBytes
+    }
+
+    fun parseCustomQuotaBytes(valueText: String, isGb: Boolean): Long? {
+        val value = valueText.trim().toDoubleOrNull() ?: return null
+        if (value <= 0.0 || value.isNaN() || value.isInfinite()) return null
+        val multiplier = if (isGb) 1024.0 * 1024.0 * 1024.0 else 1024.0 * 1024.0
+        val bytes = (value * multiplier).toLong()
+        return if (bytes in (1024L * 1024L)..(100L * 1024L * 1024L * 1024L)) bytes else null
+    }
+
     fun checkAndResetQuotaDaily(context: Context): Set<String> {
         val prefs = getPrefs(context)
         val today = getTodayDateString()
@@ -575,6 +667,8 @@ object PrefsManager {
             prefs.edit()
                 .putString(KEY_QUOTA_BLOCKED_DATE, today)
                 .putStringSet(KEY_QUOTA_BLOCKED_PACKAGES, emptySet())
+                .putString(KEY_QUOTA_WARNED_DATE, today)
+                .putStringSet(KEY_QUOTA_WARNED_PACKAGES, emptySet())
                 .apply()
             return previouslyBlocked
         }
@@ -588,6 +682,78 @@ object PrefsManager {
 
     fun setFloatingSpeedometerEnabled(context: Context, enabled: Boolean) {
         getPrefs(context).edit().putBoolean(KEY_FLOATING_SPEEDOMETER, enabled).apply()
+    }
+
+    fun isSpeedometerCompact(context: Context): Boolean {
+        return getPrefs(context).getBoolean(KEY_SPEED_COMPACT, false)
+    }
+
+    fun setSpeedometerCompact(context: Context, compact: Boolean) {
+        getPrefs(context).edit().putBoolean(KEY_SPEED_COMPACT, compact).apply()
+    }
+
+    fun isSpeedometerAutoHideLandscape(context: Context): Boolean {
+        return getPrefs(context).getBoolean(KEY_SPEED_AUTOHIDE_LAND, true)
+    }
+
+    fun setSpeedometerAutoHideLandscape(context: Context, enabled: Boolean) {
+        getPrefs(context).edit().putBoolean(KEY_SPEED_AUTOHIDE_LAND, enabled).apply()
+    }
+
+    fun getSpeedometerPosition(context: Context): Pair<Int, Int>? {
+        val prefs = getPrefs(context)
+        if (!prefs.contains(KEY_SPEED_POS_X) || !prefs.contains(KEY_SPEED_POS_Y)) return null
+        return prefs.getInt(KEY_SPEED_POS_X, 0) to prefs.getInt(KEY_SPEED_POS_Y, 0)
+    }
+
+    fun saveSpeedometerPosition(context: Context, x: Int, y: Int) {
+        getPrefs(context).edit()
+            .putInt(KEY_SPEED_POS_X, x)
+            .putInt(KEY_SPEED_POS_Y, y)
+            .apply()
+    }
+
+    private val autoBackupLock = Any()
+
+    /* ── Auto-Backup Snapshot (Local JSON) ── */
+    fun saveAutoBackup(context: Context): Boolean = synchronized(autoBackupLock) {
+        return try {
+            val json = exportProfileToJson(context)
+            val file = java.io.File(context.applicationContext.filesDir, AUTO_BACKUP_FILE)
+            val tmp = java.io.File(context.applicationContext.filesDir, "$AUTO_BACKUP_FILE.tmp")
+            tmp.writeText(json, Charsets.UTF_8)
+            if (!tmp.renameTo(file)) {
+                file.writeText(json, Charsets.UTF_8)
+                tmp.delete()
+            }
+            getPrefs(context).edit().putLong(KEY_AUTO_BACKUP_TIME, System.currentTimeMillis()).apply()
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    fun saveAutoBackupAsync(context: Context) {
+        val appCtx = context.applicationContext
+        Thread {
+            saveAutoBackup(appCtx)
+        }.apply {
+            isDaemon = true
+            start()
+        }
+    }
+
+    fun getAutoBackupJson(context: Context): String? {
+        return try {
+            val file = java.io.File(context.applicationContext.filesDir, AUTO_BACKUP_FILE)
+            if (file.exists()) file.readText(Charsets.UTF_8).takeIf { it.isNotBlank() } else null
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    fun getAutoBackupTimestamp(context: Context): Long {
+        return getPrefs(context).getLong(KEY_AUTO_BACKUP_TIME, 0L)
     }
 
     /* ── Backup & Restore Firewall Profiles (Export / Import JSON) ── */
@@ -613,6 +779,10 @@ object PrefsManager {
         val dataArray = JSONArray()
         getDataBlockedPackages(context).forEach { dataArray.put(it) }
         root.put("dataBlockedPackages", dataArray)
+
+        val strictBgArray = JSONArray()
+        getStrictBackgroundPackages(context).forEach { strictBgArray.put(it) }
+        root.put("strictBackgroundPackages", strictBgArray)
 
         // Schedules
         val schedulesArray = JSONArray()
@@ -653,6 +823,11 @@ object PrefsManager {
             put("startOnBoot", isStartOnBoot(context))
             put("showPkg", isShowPkg(context))
             put("floatingSpeedometer", isFloatingSpeedometerEnabled(context))
+            put("newAppAlerts", isNewAppAlertsEnabled(context))
+            put("speedometerCompact", isSpeedometerCompact(context))
+            put("speedometerAutoHideLandscape", isSpeedometerAutoHideLandscape(context))
+            put("amoledMode", isAmoledMode(context))
+            put("dynamicColor", isDynamicColorEnabled(context))
         }
         root.put("settings", settingsObj)
 
@@ -732,6 +907,14 @@ object PrefsManager {
                 saveDataBlockedPackages(context, dataSet)
             }
 
+            // Strict background packages
+            val strictBgArray = root.optJSONArray("strictBackgroundPackages")
+            if (strictBgArray != null) {
+                val strictSet = mutableSetOf<String>()
+                for (i in 0 until strictBgArray.length()) strictSet.add(strictBgArray.getString(i))
+                saveStrictBackgroundPackages(context, strictSet)
+            }
+
             // Schedules
             val schedulesArray = root.optJSONArray("schedules")
             if (schedulesArray != null) {
@@ -781,6 +964,11 @@ object PrefsManager {
                 if (settingsObj.has("startOnBoot")) setStartOnBoot(context, settingsObj.getBoolean("startOnBoot"))
                 if (settingsObj.has("showPkg")) setShowPkg(context, settingsObj.getBoolean("showPkg"))
                 if (settingsObj.has("floatingSpeedometer")) setFloatingSpeedometerEnabled(context, settingsObj.getBoolean("floatingSpeedometer"))
+                if (settingsObj.has("newAppAlerts")) setNewAppAlertsEnabled(context, settingsObj.getBoolean("newAppAlerts"))
+                if (settingsObj.has("speedometerCompact")) setSpeedometerCompact(context, settingsObj.getBoolean("speedometerCompact"))
+                if (settingsObj.has("speedometerAutoHideLandscape")) setSpeedometerAutoHideLandscape(context, settingsObj.getBoolean("speedometerAutoHideLandscape"))
+                if (settingsObj.has("amoledMode")) setAmoledMode(context, settingsObj.getBoolean("amoledMode"))
+                if (settingsObj.has("dynamicColor")) setDynamicColorEnabled(context, settingsObj.getBoolean("dynamicColor"))
             }
 
             true

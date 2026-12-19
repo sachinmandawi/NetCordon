@@ -23,10 +23,13 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.border
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
@@ -47,6 +50,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.filled.Launch
+import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -130,6 +134,15 @@ val DarkColors = NetCordonThemeColors(
     isDark     = true
 )
 
+val AmoledColors = DarkColors.copy(
+    bg         = Color(0xFF000000),
+    surf       = Color(0xFF080B09),
+    surf2      = Color(0xFF111613),
+    div        = Color(0xFF1D2420),
+    tBg        = Color(0xFF000000),
+    cardBorder = Color(0xFF242D28)
+)
+
 val LocalThemeColors = staticCompositionLocalOf { LightColors }
 
 /* Reactive Composable Accessors */
@@ -147,26 +160,36 @@ private val Blue: Color @Composable get() = LocalThemeColors.current.blue
 private val CardBorder: Color @Composable get() = LocalThemeColors.current.cardBorder
 private val TBg: Color @Composable get() = LocalThemeColors.current.tBg
 
-fun getNetCordonColorScheme(isDark: Boolean): ColorScheme {
+fun getNetCordonColorScheme(
+    isDark: Boolean,
+    isAmoled: Boolean = false,
+    useDynamic: Boolean = false,
+    context: Context? = null
+): ColorScheme {
+    if (useDynamic && context != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        val dyn = if (isDark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+        return if (isDark && isAmoled) dyn.copy(background = Color.Black, surface = Color(0xFF080B09)) else dyn
+    }
+    val d = if (isAmoled) AmoledColors else DarkColors
     return if (isDark) {
         darkColorScheme(
-            primary = DarkColors.green,
+            primary = d.green,
             onPrimary = Color(0xFF002D14),
             primaryContainer = Color(0xFF003820),
             onPrimaryContainer = Color(0xFF00E676),
-            secondary = DarkColors.green,
+            secondary = d.green,
             onSecondary = Color(0xFF002D14),
-            secondaryContainer = DarkColors.surf,
-            onSecondaryContainer = DarkColors.onBg,
-            tertiary = DarkColors.blue,
-            background = DarkColors.bg,
-            onBackground = DarkColors.onBg,
-            surface = DarkColors.surf,
-            onSurface = DarkColors.onBg,
-            surfaceVariant = DarkColors.surf2,
-            onSurfaceVariant = DarkColors.dim,
-            outline = DarkColors.cardBorder,
-            outlineVariant = DarkColors.div,
+            secondaryContainer = d.surf,
+            onSecondaryContainer = d.onBg,
+            tertiary = d.blue,
+            background = d.bg,
+            onBackground = d.onBg,
+            surface = d.surf,
+            onSurface = d.onBg,
+            surfaceVariant = d.surf2,
+            onSurfaceVariant = d.dim,
+            outline = d.cardBorder,
+            outlineVariant = d.div,
             surfaceTint = Color.Transparent, // PREVENTS DIALOG MUDDY GREEN TINTING
             scrim = Color(0xFF000000)
         )
@@ -395,11 +418,23 @@ class MainActivity : FragmentActivity() {
         Shizuku.addRequestPermissionResultListener(shizukuPermListener)
 
         val isDarkState = mutableStateOf(PrefsManager.isDarkMode(this))
+        val isAmoledState = mutableStateOf(PrefsManager.isAmoledMode(this))
+        val useDynamicState = mutableStateOf(PrefsManager.isDynamicColorEnabled(this))
 
         setContent {
             val isDark = isDarkState.value
-            val themeColors = if (isDark) DarkColors else LightColors
-            val colorScheme = getNetCordonColorScheme(isDark)
+            val isAmoled = isAmoledState.value
+            val useDynamic = useDynamicState.value
+            val colorScheme = getNetCordonColorScheme(isDark, isAmoled, useDynamic, this@MainActivity)
+            val baseColors = if (isDark) (if (isAmoled) AmoledColors else DarkColors) else LightColors
+            val themeColors = if (useDynamic && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                baseColors.copy(
+                    green = colorScheme.primary,
+                    onGreen = colorScheme.onPrimary
+                )
+            } else {
+                baseColors
+            }
 
             val view = androidx.compose.ui.platform.LocalView.current
             if (!view.isInEditMode) {
@@ -459,9 +494,19 @@ class MainActivity : FragmentActivity() {
                                 ) {
                                     NetCordonApp(
                                         isDarkMode = isDark,
+                                        isAmoledMode = isAmoled,
+                                        useDynamicColor = useDynamic,
                                         onDarkModeChange = { newMode ->
                                             isDarkState.value = newMode
                                             PrefsManager.setDarkMode(this@MainActivity, newMode)
+                                        },
+                                        onAmoledModeChange = { enabled ->
+                                            isAmoledState.value = enabled
+                                            PrefsManager.setAmoledMode(this@MainActivity, enabled)
+                                        },
+                                        onDynamicColorChange = { enabled ->
+                                            useDynamicState.value = enabled
+                                            PrefsManager.setDynamicColorEnabled(this@MainActivity, enabled)
                                         }
                                     )
                                 }
@@ -524,13 +569,14 @@ fun hasBatteryOptimizationIgnored(ctx: Context): Boolean = try {
     false
 }
 
-/* ─── Helper: fetch installed user apps ─── */
+/* ─── Helper: fetch installed user apps (72x72 icons for lower RAM/PSS) ─── */
 fun fetchInstalledApps(ctx: Context): List<AppInfo> {
     val pm = ctx.packageManager
     val savedSmart = PrefsManager.getSmartShieldPackages(ctx)
     val savedWifi = PrefsManager.getWifiBlockedPackages(ctx)
     val savedData = PrefsManager.getDataBlockedPackages(ctx)
     val savedBlackout = PrefsManager.getBlackoutPackages(ctx)
+    val savedStrictBg = PrefsManager.getStrictBackgroundPackages(ctx)
     val savedQuotas = PrefsManager.getAllDailyQuotas(ctx)
     val quotaBlocked = PrefsManager.getQuotaBlockedPackages(ctx)
     val installedList = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -543,25 +589,60 @@ fun fetchInstalledApps(ctx: Context): List<AppInfo> {
         .filter { (it.flags and android.content.pm.ApplicationInfo.FLAG_SYSTEM) == 0 }
         .map { ai ->
             val iconBmp = try {
-                pm.getApplicationIcon(ai).toBitmap(width = 96, height = 96).asImageBitmap()
+                pm.getApplicationIcon(ai).toBitmap(width = 72, height = 72).asImageBitmap()
             } catch (e: Exception) {
                 null
             }
             val isSmart = savedSmart.contains(ai.packageName)
             val isBlack = savedBlackout.contains(ai.packageName) || quotaBlocked.contains(ai.packageName)
             AppInfo(
-                appName         = pm.getApplicationLabel(ai).toString(),
-                packageName     = ai.packageName,
-                uid             = ai.uid,
-                iconBitmap      = iconBmp,
-                wifiBlocked     = savedWifi.contains(ai.packageName),
-                dataBlocked     = savedData.contains(ai.packageName),
-                isBlackout      = isBlack,
-                isSmartShield   = isSmart,
-                dailyQuotaBytes = savedQuotas[ai.packageName] ?: 0L
+                appName          = pm.getApplicationLabel(ai).toString(),
+                packageName      = ai.packageName,
+                uid              = ai.uid,
+                iconBitmap       = iconBmp,
+                wifiBlocked      = savedWifi.contains(ai.packageName),
+                dataBlocked      = savedData.contains(ai.packageName),
+                isBlackout       = isBlack,
+                isSmartShield    = isSmart,
+                dailyQuotaBytes  = savedQuotas[ai.packageName] ?: 0L,
+                strictBackground = savedStrictBg.contains(ai.packageName)
             )
         }
         .sortedBy { it.appName.lowercase() }
+}
+
+internal fun filterAndSortApps(
+    apps: List<AppInfo>,
+    filterMode: String,
+    sortMode: String,
+    leakCounts: Map<String, Int> = emptyMap(),
+    highDataThresholdBytes: Long = 50L * 1024L * 1024L
+): List<AppInfo> {
+    val filtered = when (filterMode) {
+        "blocked" -> apps.filter { it.isShielded }
+        "active" -> apps.filter { !it.isShielded }
+        "high_data" -> apps.filter { it.todayBytes >= highDataThresholdBytes }
+        else -> apps
+    }
+    return when (sortMode) {
+        "data" -> filtered.sortedWith(compareByDescending<AppInfo> { it.todayBytes }.thenBy { it.appName.lowercase() })
+        "leaks" -> filtered.sortedWith(compareByDescending<AppInfo> { leakCounts[it.packageName] ?: 0 }.thenBy { it.appName.lowercase() })
+        else -> filtered.sortedBy { it.appName.lowercase() }
+    }
+}
+
+fun isShizukuPackageInstalled(ctx: Context): Boolean {
+    return try {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            ctx.packageManager.getPackageInfo("moe.shizuku.privileged.api", PackageManager.PackageInfoFlags.of(0))
+        } else {
+            @Suppress("DEPRECATION")
+            ctx.packageManager.getPackageInfo("moe.shizuku.privileged.api", 0)
+        }
+        true
+    } catch (_: Exception) {
+        false
+    }
 }
 
 /* ═══════════════════════════════════════════════════
@@ -570,16 +651,21 @@ fun fetchInstalledApps(ctx: Context): List<AppInfo> {
 @Composable
 fun NetCordonApp(
     isDarkMode: Boolean = false,
-    onDarkModeChange: (Boolean) -> Unit = {}
+    isAmoledMode: Boolean = false,
+    useDynamicColor: Boolean = false,
+    onDarkModeChange: (Boolean) -> Unit = {},
+    onAmoledModeChange: (Boolean) -> Unit = {},
+    onDynamicColorChange: (Boolean) -> Unit = {}
 ) {
     val ctx = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
 
     /* ── Permission live state ── */
-    var shizukuOk  by remember { mutableStateOf(ShizukuManager.isShizukuAvailable() && ShizukuManager.hasShizukuPermission()) }
-    var usageOk    by remember { mutableStateOf(hasUsageAccess(ctx)) }
-    var notifOk    by remember { mutableStateOf(hasNotificationPerm(ctx)) }
-    var batteryOk  by remember { mutableStateOf(hasBatteryOptimizationIgnored(ctx)) }
+    var shizukuOk     by remember { mutableStateOf(ShizukuManager.isShizukuAvailable() && ShizukuManager.hasShizukuPermission()) }
+    var chain3Enabled by remember { mutableStateOf<Boolean?>(null) }
+    var usageOk       by remember { mutableStateOf(hasUsageAccess(ctx)) }
+    var notifOk       by remember { mutableStateOf(hasNotificationPerm(ctx)) }
+    var batteryOk     by remember { mutableStateOf(hasBatteryOptimizationIgnored(ctx)) }
 
     /* ── Live Lifecycle & Tab Refresh: Keep permissions up-to-date in real time ── */
     val act = ctx.findActivity() as? MainActivity
@@ -611,6 +697,14 @@ fun NetCordonApp(
                 usageOk = hasUsageAccess(ctx)
                 notifOk = hasNotificationPerm(ctx)
                 batteryOk = hasBatteryOptimizationIgnored(ctx)
+                if (shizukuOk) {
+                    coroutineScope.launch(Dispatchers.IO) {
+                        val c3 = ShizukuManager.isChain3Enabled()
+                        withContext(Dispatchers.Main) { chain3Enabled = c3 }
+                    }
+                } else {
+                    chain3Enabled = null
+                }
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -681,19 +775,30 @@ fun NetCordonApp(
             (Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.canDrawOverlays(ctx))) {
             FloatingSpeedometerService.start(ctx)
         }
-        withContext(Dispatchers.IO) {
+        val c3State = withContext(Dispatchers.IO) {
             ShizukuManager.initFirewallFramework(ctx.packageName)
+            ShizukuManager.isChain3Enabled()
+        }
+        chain3Enabled = c3State
+        if (hasUsageAccess(ctx)) {
+            val withUsage = withContext(Dispatchers.IO) {
+                val stats = DataUsageManager.getOverallStats(ctx, loaded, "today")
+                val bytesByPkg = stats.appStats.associate { it.packageName to it.totalBytes }
+                loaded.map { it.copy(todayBytes = bytesByPkg[it.packageName] ?: 0L) }
+            }
+            apps = withUsage
         }
     }
 
     /* ── Settings (loaded from persistent PrefsManager) ── */
-    var bootStart        by remember { mutableStateOf(PrefsManager.isStartOnBoot(ctx)) }
-    var serviceOn        by remember { mutableStateOf(PrefsManager.isServiceEnabled(ctx)) }
-    var showPkg          by remember { mutableStateOf(PrefsManager.isShowPkg(ctx)) }
-    var blockNotifs      by remember { mutableStateOf(PrefsManager.isBlockNotifications(ctx)) }
-    var screenOffShield  by remember { mutableStateOf(PrefsManager.isScreenOffShield(ctx)) }
-    var appLockEnabled   by remember { mutableStateOf(PrefsManager.isAppLockEnabled(ctx)) }
-    var leakAlertsEnabled by remember { mutableStateOf(PrefsManager.isLeakAlertsEnabled(ctx)) }
+    var bootStart           by remember { mutableStateOf(PrefsManager.isStartOnBoot(ctx)) }
+    var serviceOn           by remember { mutableStateOf(PrefsManager.isServiceEnabled(ctx)) }
+    var showPkg             by remember { mutableStateOf(PrefsManager.isShowPkg(ctx)) }
+    var blockNotifs         by remember { mutableStateOf(PrefsManager.isBlockNotifications(ctx)) }
+    var screenOffShield     by remember { mutableStateOf(PrefsManager.isScreenOffShield(ctx)) }
+    var appLockEnabled      by remember { mutableStateOf(PrefsManager.isAppLockEnabled(ctx)) }
+    var leakAlertsEnabled   by remember { mutableStateOf(PrefsManager.isLeakAlertsEnabled(ctx)) }
+    var newAppAlertsEnabled by remember { mutableStateOf(PrefsManager.isNewAppAlertsEnabled(ctx)) }
 
     /* ── Service sync helper ── */
     fun syncService(updatedApps: List<AppInfo>) {
@@ -701,13 +806,16 @@ fun NetCordonApp(
         val wifiPkgs     = updatedApps.filter { it.wifiBlocked }.map { it.packageName }.toSet()
         val dataPkgs     = updatedApps.filter { it.dataBlocked }.map { it.packageName }.toSet()
         val blackoutPkgs = updatedApps.filter { it.isBlackout }.map { it.packageName }.toSet()
+        val strictPkgs   = updatedApps.filter { it.strictBackground }.map { it.packageName }.toSet()
         val uidMap       = updatedApps.associate { it.packageName to it.uid }
 
         PrefsManager.saveSmartShieldPackages(ctx, smartPkgs)
         PrefsManager.saveWifiBlockedPackages(ctx, wifiPkgs)
         PrefsManager.saveDataBlockedPackages(ctx, dataPkgs)
         PrefsManager.saveBlackoutPackages(ctx, blackoutPkgs)
+        PrefsManager.saveStrictBackgroundPackages(ctx, strictPkgs)
         PrefsManager.savePackageUidMap(ctx, uidMap)
+        PrefsManager.saveAutoBackupAsync(ctx)
 
         val shielded = updatedApps.filter { it.isSmartShield || it.wifiBlocked || it.dataBlocked || it.isBlackout }
         if (!serviceOn) return
@@ -724,7 +832,7 @@ fun NetCordonApp(
         }
     }
 
-    /* ── Logs ── */
+    /* ── Persistent Rotating Logs ── */
     val logs = remember {
         val shizukuStatus = when {
             !ShizukuManager.isShizukuAvailable() -> "${timestamp()}  W  Shizuku: Service not running"
@@ -736,16 +844,33 @@ fun NetCordonApp(
         } else {
             "${timestamp()}  W  Service: Firewall paused"
         }
-        mutableStateListOf(svcStatus, shizukuStatus)
+        val persisted = PersistentLogManager.load(ctx)
+        val initial = (listOf(svcStatus, shizukuStatus) + persisted).take(PersistentLogManager.MAX_ENTRIES)
+        mutableStateListOf<String>().apply { addAll(initial) }
     }
     fun pushLog(line: String) {
+        coroutineScope.launch(Dispatchers.IO) {
+            PersistentLogManager.appendRaw(ctx, line)
+        }
         if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
             logs.add(0, line)
-            if (logs.size > 100) logs.removeAt(logs.lastIndex)
+            if (logs.size > PersistentLogManager.MAX_ENTRIES) logs.removeAt(logs.lastIndex)
         } else {
             coroutineScope.launch(Dispatchers.Main) {
                 logs.add(0, line)
-                if (logs.size > 100) logs.removeAt(logs.lastIndex)
+                if (logs.size > PersistentLogManager.MAX_ENTRIES) logs.removeAt(logs.lastIndex)
+            }
+        }
+    }
+
+    val repairChain3: () -> Unit = {
+        coroutineScope.launch(Dispatchers.IO) {
+            val ok = ShizukuManager.ensureChain3Enabled()
+            val c3 = ShizukuManager.isChain3Enabled()
+            withContext(Dispatchers.Main) {
+                chain3Enabled = c3
+                showModernToast(if (ok) "Chain-3 firewall enabled" else "Unable to enable Chain-3")
+                pushLog("${timestamp()}  ${if (ok) "I" else "E"}  Engine: Chain-3 ${if (ok) "enabled" else "enable failed"}")
             }
         }
     }
@@ -884,6 +1009,10 @@ fun NetCordonApp(
                                             e.printStackTrace()
                                         }
                                         pushLog("${timestamp()}  I  Service: Master switch ON — Firewall active")
+                                        coroutineScope.launch(Dispatchers.IO) {
+                                            val c3 = ShizukuManager.isChain3Enabled()
+                                            withContext(Dispatchers.Main) { chain3Enabled = c3 }
+                                        }
                                     } else {
                                         val intent = Intent(ctx, AppShieldService::class.java).apply {
                                             action = AppShieldService.ACTION_STOP
@@ -894,7 +1023,9 @@ fun NetCordonApp(
                                             e.printStackTrace()
                                         }
                                         pushLog("${timestamp()}  W  Service: Master switch OFF — Restrictions paused")
+                                        chain3Enabled = false
                                     }
+                                    NetCordonTileService.requestTileRefresh(ctx)
                                 },
                                 modifier = Modifier.padding(end = 4.dp)
                             )
@@ -910,7 +1041,11 @@ fun NetCordonApp(
             "schedules" -> SubToolbar("Firewall Schedules", onBack = { screen = "home" })
             "analytics" -> SubToolbar("Network Analytics", onBack = { screen = "home" })
             "logs" -> SubToolbar("Logs", onBack = { screen = "home" }) {
-                IconButton(onClick = { logs.clear() }) {
+                IconButton(onClick = {
+                    logs.clear()
+                    coroutineScope.launch(Dispatchers.IO) { PersistentLogManager.clear(ctx) }
+                    showModernToast("Logs cleared")
+                }) {
                     Icon(Icons.Default.Delete, null, tint = OnBg.copy(alpha = 0.8f))
                 }
             }
@@ -935,19 +1070,99 @@ fun NetCordonApp(
                     apps            = filtered,
                     showPkg         = showPkg,
                     shizukuOk       = shizukuOk,
+                    chain3Enabled   = chain3Enabled,
                     serviceOn       = serviceOn,
-                    onShizukuRetry  = { shizukuOk = ShizukuManager.isShizukuAvailable() && ShizukuManager.hasShizukuPermission() },
-                    onOpenPolicy    = { app -> selectedAppForPolicy = app }
+                    onShizukuRetry  = {
+                        shizukuOk = ShizukuManager.isShizukuAvailable() && ShizukuManager.hasShizukuPermission()
+                        if (shizukuOk) {
+                            coroutineScope.launch(Dispatchers.IO) {
+                                val c3 = ShizukuManager.isChain3Enabled()
+                                withContext(Dispatchers.Main) { chain3Enabled = c3 }
+                            }
+                        }
+                    },
+                    onGrantShizuku  = { Shizuku.requestPermission(1001) },
+                    onRepairChain3  = repairChain3,
+                    onOpenPolicy    = { app -> selectedAppForPolicy = app },
+                    onBulkApply     = { selectedPkgs, mode ->
+                        if (selectedPkgs.isEmpty()) return@HomeContent
+                        coroutineScope.launch(Dispatchers.IO) {
+                            val wifiBlocked = (mode == AppIsolationMode.TOTAL_BLACKOUT)
+                            val dataBlocked = (mode == AppIsolationMode.TOTAL_BLACKOUT)
+                            val isSmart = (mode == AppIsolationMode.SMART_SHIELD)
+                            val isBlack = (mode == AppIsolationMode.TOTAL_BLACKOUT)
+                            val targetApps = apps.filter { selectedPkgs.contains(it.packageName) }
+                            val batchRules = mutableListOf<ShizukuManager.BatchAppRule>()
+                            for (a in targetApps) {
+                                PrefsManager.setAppIsolationMode(ctx, a.packageName, mode)
+                                if (mode == AppIsolationMode.ALLOWED) {
+                                    PrefsManager.setAppWifiBlocked(ctx, a.packageName, false)
+                                    PrefsManager.setAppDataBlocked(ctx, a.packageName, false)
+                                } else if (mode == AppIsolationMode.TOTAL_BLACKOUT) {
+                                    PrefsManager.setAppWifiBlocked(ctx, a.packageName, true)
+                                    PrefsManager.setAppDataBlocked(ctx, a.packageName, true)
+                                }
+                                batchRules.add(
+                                    ShizukuManager.BatchAppRule(
+                                        packageName = a.packageName,
+                                        uid = a.uid,
+                                        mode = mode,
+                                        isForeground = (mode == AppIsolationMode.ALLOWED),
+                                        strictBackground = a.strictBackground
+                                    )
+                                )
+                            }
+                            withContext(Dispatchers.Main) {
+                                val nextApps = apps.map { a ->
+                                    if (!selectedPkgs.contains(a.packageName)) a
+                                    else a.copy(
+                                        isSmartShield = isSmart,
+                                        isBlackout = isBlack,
+                                        wifiBlocked = if (mode == AppIsolationMode.SMART_SHIELD) a.wifiBlocked else wifiBlocked,
+                                        dataBlocked = if (mode == AppIsolationMode.SMART_SHIELD) a.dataBlocked else dataBlocked
+                                    )
+                                }
+                                apps = nextApps
+                                syncService(nextApps)
+                            }
+                            val ok = if (serviceOn && batchRules.isNotEmpty()) {
+                                ShizukuManager.applyBatchIsolationRules(
+                                    batchRules,
+                                    blockNotifications = if (mode == AppIsolationMode.ALLOWED) false else blockNotifs,
+                                    enableChain3 = (mode != AppIsolationMode.ALLOWED)
+                                )
+                            } else true
+                            val label = when (mode) {
+                                AppIsolationMode.ALLOWED -> "Allowed"
+                                AppIsolationMode.SMART_SHIELD -> "Smart Shield"
+                                AppIsolationMode.TOTAL_BLACKOUT -> "Total Blackout"
+                            }
+                            withContext(Dispatchers.Main) {
+                                showModernToast("${targetApps.size} app(s) → $label")
+                                pushLog("${timestamp()}  ${if (ok) "I" else "W"}  Bulk: ${targetApps.size} app(s) -> $label")
+                            }
+                        }
+                    }
                 )
                 "schedules" -> SchedulesScreen(apps = apps)
                 "analytics" -> AnalyticsScreen(apps = apps)
                 "logs"     -> LogsScreen(logs)
                 "settings" -> SettingsScreen(
                     isDarkMode = isDarkMode, onDarkModeChange = onDarkModeChange,
+                    isAmoledMode = isAmoledMode, onAmoledModeChange = onAmoledModeChange,
+                    useDynamicColor = useDynamicColor, onDynamicColorChange = onDynamicColorChange,
                     bootStart = bootStart, blockNotifs = blockNotifs, screenOffShield = screenOffShield,
                     appLockEnabled = appLockEnabled, serviceOn = serviceOn,
+                    chain3Enabled = chain3Enabled, onRepairChain3 = repairChain3,
+                    newAppAlertsEnabled = newAppAlertsEnabled,
+                    onNewAppAlertsChange = { v ->
+                        newAppAlertsEnabled = v
+                        PrefsManager.setNewAppAlertsEnabled(ctx, v)
+                        PrefsManager.saveAutoBackupAsync(ctx)
+                        pushLog("${timestamp()}  I  Alerts: New App Shield ${if (v) "Enabled" else "Disabled"}")
+                    },
                     shizukuOk = shizukuOk, usageOk = usageOk, notifOk = notifOk, batteryOk = batteryOk,
-                    onBoot = { bootStart = it; PrefsManager.setStartOnBoot(ctx, it) },
+                    onBoot = { bootStart = it; PrefsManager.setStartOnBoot(ctx, it); PrefsManager.saveAutoBackupAsync(ctx) },
                     onBlockNotifs = { v ->
                         blockNotifs = v
                         PrefsManager.setBlockNotifications(ctx, v)
@@ -998,8 +1213,13 @@ fun NetCordonApp(
                                 screenOffShield = PrefsManager.isScreenOffShield(ctx)
                                 blockNotifs = PrefsManager.isBlockNotifications(ctx)
                                 leakAlertsEnabled = PrefsManager.isLeakAlertsEnabled(ctx)
+                                newAppAlertsEnabled = PrefsManager.isNewAppAlertsEnabled(ctx)
                                 bootStart = PrefsManager.isStartOnBoot(ctx)
                                 showPkg = PrefsManager.isShowPkg(ctx)
+                                onDarkModeChange(PrefsManager.isDarkMode(ctx))
+                                onAmoledModeChange(PrefsManager.isAmoledMode(ctx))
+                                onDynamicColorChange(PrefsManager.isDynamicColorEnabled(ctx))
+                                FloatingSpeedometerService.refresh(ctx)
                             }
                         }
                     },
@@ -1021,13 +1241,14 @@ fun NetCordonApp(
             AppPolicyBottomSheet(
                 app = curPolicyApp,
                 onDismiss = { selectedAppForPolicy = null },
-                onApply = { mode, quotaBytes, wifiBlocked, dataBlocked ->
+                onApply = { mode, quotaBytes, wifiBlocked, dataBlocked, strictBackground ->
                     val pkg = curPolicyApp.packageName
                     val uid = curPolicyApp.uid
 
-                    // 1. Save separate Wi-Fi and Mobile Data blocking rules
+                    // 1. Save separate Wi-Fi, Mobile Data, and Strict Background rules
                     PrefsManager.setAppWifiBlocked(ctx, pkg, wifiBlocked)
                     PrefsManager.setAppDataBlocked(ctx, pkg, dataBlocked)
+                    PrefsManager.setAppStrictBackground(ctx, pkg, strictBackground)
 
                     // 2. Save explicit base mode to PrefsManager (never overwrite base mode with temporary quota blackout)
                     PrefsManager.setAppIsolationMode(ctx, pkg, mode)
@@ -1070,7 +1291,9 @@ fun NetCordonApp(
                                     dataBlocked = dataBlocked,
                                     isBlackout = isBlack,
                                     isSmartShield = isSmart,
-                                    dailyQuotaBytes = quotaBytes
+                                    dailyQuotaBytes = quotaBytes,
+                                    strictBackground = strictBackground,
+                                    todayBytes = todayUsedBytes
                                 )
                             }
                             apps = nextApps
@@ -1083,11 +1306,12 @@ fun NetCordonApp(
                                 uid = uid,
                                 mode = effectiveMode,
                                 isForeground = false,
-                                blockNotifications = if (effectiveMode == AppIsolationMode.ALLOWED) false else blockNotifs
+                                blockNotifications = if (effectiveMode == AppIsolationMode.ALLOWED) false else blockNotifs,
+                                strictBackgroundChain3 = strictBackground
                             )
                             val modeLabel = when (effectiveMode) {
                                 AppIsolationMode.ALLOWED -> "Allowed (Internet Active)"
-                                AppIsolationMode.SMART_SHIELD -> "Smart Shield (Cut on close • Resume when open)"
+                                AppIsolationMode.SMART_SHIELD -> if (strictBackground) "Smart Shield + Strict Chain-3" else "Smart Shield (Cut on close • Resume when open)"
                                 AppIsolationMode.TOTAL_BLACKOUT -> "Total Blackout (0 KB/s offline)"
                             }
                             pushLog("${timestamp()}  ${if (ok) "I" else "W"}  Policy: ${curPolicyApp.appName} -> $modeLabel ${if (ok) "✓" else "(Check Shizuku)"}")
@@ -1712,138 +1936,363 @@ fun MinimalPermRow(
     }
 }
 
-/* ─── Home Screen ─── */
+/* ─── 3-Step Live Shizuku Setup Card ─── */
 @Composable
-fun HomeContent(
-    apps: List<AppInfo>, showPkg: Boolean, shizukuOk: Boolean, serviceOn: Boolean,
-    onShizukuRetry: () -> Unit,
-    onOpenPolicy: (AppInfo) -> Unit
+fun ShizukuSetupCard(
+    shizukuOk: Boolean,
+    onGrantShizuku: () -> Unit,
+    onRetry: () -> Unit
 ) {
     val ctx = LocalContext.current
-    var filterMode by remember { mutableStateOf("all") } // all | blocked
+    val installed = remember(shizukuOk) { isShizukuPackageInstalled(ctx) }
+    val running = remember(shizukuOk) { ShizukuManager.isShizukuAvailable() }
+
+    Surface(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp),
+        shape = RoundedCornerShape(14.dp),
+        color = Surf,
+        border = BorderStroke(1.2.dp, Red.copy(alpha = 0.4f))
+    ) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(Icons.Default.Bolt, null, tint = Red, modifier = Modifier.size(18.dp))
+                Text("Shizuku Setup", color = OnBg, fontSize = 14.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                TextButton(onClick = onRetry, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)) {
+                    Text("RETRY", color = Red, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+
+            listOf(
+                Triple("1. Install Shizuku", installed, if (installed) "Installed" else "Tap Get Shizuku"),
+                Triple("2. Start Service", running, if (running) "Running" else "Wireless Debugging / ADB"),
+                Triple("3. Authorize NetCordon", shizukuOk, if (shizukuOk) "Granted" else "Grant permission")
+            ).forEach { (title, done, hint) ->
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Icon(
+                        imageVector = if (done) Icons.Default.CheckCircle else Icons.Default.RadioButtonUnchecked,
+                        contentDescription = null,
+                        tint = if (done) Green else Dim,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(title, color = OnBg, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                    Text(hint, color = if (done) Green else Dim, fontSize = 11.sp)
+                }
+            }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                Button(
+                    onClick = {
+                        when {
+                            !installed -> {
+                                try {
+                                    ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://shizuku.rikka.app/download/")))
+                                } catch (_: Exception) {
+                                }
+                            }
+                            !running -> {
+                                try {
+                                    val launch = ctx.packageManager.getLaunchIntentForPackage("moe.shizuku.privileged.api")
+                                    if (launch != null) ctx.startActivity(launch)
+                                } catch (_: Exception) {
+                                }
+                            }
+                            else -> onGrantShizuku()
+                        }
+                    },
+                    shape = RoundedCornerShape(10.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = if (running) Green else Red),
+                    modifier = Modifier.weight(1f).height(38.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
+                ) {
+                    Text(
+                        text = when {
+                            !installed -> "Get Shizuku"
+                            !running -> "Open Shizuku"
+                            else -> "Authorize"
+                        },
+                        color = if (running) OnGreen else Color.White,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+        }
+    }
+}
+
+/* ─── Home Screen ─── */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun HomeContent(
+    apps: List<AppInfo>,
+    showPkg: Boolean,
+    shizukuOk: Boolean,
+    chain3Enabled: Boolean? = null,
+    serviceOn: Boolean,
+    onShizukuRetry: () -> Unit,
+    onGrantShizuku: () -> Unit = {},
+    onRepairChain3: () -> Unit = {},
+    onOpenPolicy: (AppInfo) -> Unit,
+    onBulkApply: (Set<String>, AppIsolationMode) -> Unit = { _, _ -> }
+) {
+    val ctx = LocalContext.current
+    var filterMode by remember { mutableStateOf("all") } // all | blocked | high_data | active
+    var sortMode by remember { mutableStateOf("name") }  // name | data | leaks
+    var multiSelectMode by remember { mutableStateOf(false) }
+    var selectedPackages by remember { mutableStateOf(setOf<String>()) }
     val quotaBlockedSet = remember(apps) { PrefsManager.getBlackoutPackages(ctx) }
-    val displayedApps = remember(apps, filterMode) {
-        if (filterMode == "blocked") apps.filter { it.isShielded }
-        else apps
+    val leakCounts = remember(apps, sortMode) { PrefsManager.getTodayBlockedAttempts(ctx) }
+    val displayedApps = remember(apps, filterMode, sortMode, leakCounts) {
+        filterAndSortApps(apps, filterMode, sortMode, leakCounts)
     }
     val blockedCount = apps.count { it.isShielded }
+    val highDataCount = apps.count { it.todayBytes >= 50L * 1024L * 1024L }
 
-    LazyColumn(modifier = Modifier.fillMaxSize()) {
-        // Status banners — compact rounded pill style
-        if (!shizukuOk) item {
-            Surface(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp),
-                shape = RoundedCornerShape(12.dp),
-                color = Red.copy(alpha = 0.1f),
-                border = BorderStroke(1.2.dp, Red.copy(alpha = 0.4f))
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(Icons.Default.Warning, null, tint = Red, modifier = Modifier.size(16.dp))
-                    Text("Shizuku stopped · Start via Wireless Debugging", color = OnBg, fontSize = 12.sp, modifier = Modifier.weight(1f))
-                    TextButton(onClick = onShizukuRetry, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) {
-                        Text("RETRY", color = Red, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                    }
-                }
-            }
-        } else if (!serviceOn) item {
-            Surface(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp),
-                shape = RoundedCornerShape(12.dp),
-                color = Yellow.copy(alpha = 0.1f),
-                border = BorderStroke(1.2.dp, Yellow.copy(alpha = 0.4f))
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(Icons.Default.PauseCircle, null, tint = Yellow, modifier = Modifier.size(16.dp))
-                    Text("Firewall paused · Tap switch to resume", color = OnBg, fontSize = 12.sp, modifier = Modifier.weight(1f))
-                }
-            }
-        }
+    BackHandler(enabled = multiSelectMode) {
+        multiSelectMode = false
+        selectedPackages = emptySet()
+    }
 
-        // Filter chip bar (High visibility pill boxes)
-        item {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                val allCount = apps.size
-                val restrictedCount = blockedCount
-
-                // All chip
+    Box(modifier = Modifier.fillMaxSize()) {
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(bottom = if (multiSelectMode) 82.dp else 12.dp)
+        ) {
+            // 3-step live Shizuku setup card / status banners
+            if (!shizukuOk) item {
+                ShizukuSetupCard(
+                    shizukuOk = shizukuOk,
+                    onGrantShizuku = onGrantShizuku,
+                    onRetry = onShizukuRetry
+                )
+            } else if (!serviceOn) item {
                 Surface(
-                    shape = RoundedCornerShape(20.dp),
-                    color = if (filterMode == "all") Green.copy(alpha = 0.12f) else Surf2,
-                    border = BorderStroke(1.2.dp, if (filterMode == "all") Green else CardBorder),
-                    modifier = Modifier.clickable { filterMode = "all" }
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp),
+                    shape = RoundedCornerShape(12.dp),
+                    color = Yellow.copy(alpha = 0.1f),
+                    border = BorderStroke(1.2.dp, Yellow.copy(alpha = 0.4f))
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        if (filterMode == "all") Box(modifier = Modifier.size(6.dp).clip(CircleShape).background(Green))
-                        Text("All ($allCount)", color = if (filterMode == "all") Green else Dim, fontSize = 12.sp, fontWeight = if (filterMode == "all") FontWeight.Bold else FontWeight.Medium)
+                        Icon(Icons.Default.PauseCircle, null, tint = Yellow, modifier = Modifier.size(16.dp))
+                        Text("Firewall paused · Tap switch to resume", color = OnBg, fontSize = 12.sp, modifier = Modifier.weight(1f))
                     }
                 }
-
-                // Restricted chip
+            } else if (chain3Enabled == false) item {
                 Surface(
-                    shape = RoundedCornerShape(20.dp),
-                    color = if (filterMode == "blocked") Red.copy(alpha = 0.12f) else Surf2,
-                    border = BorderStroke(1.2.dp, if (filterMode == "blocked") Red else CardBorder),
-                    modifier = Modifier.clickable { filterMode = if (filterMode == "blocked") "all" else "blocked" }
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp),
+                    shape = RoundedCornerShape(12.dp),
+                    color = Yellow.copy(alpha = 0.1f),
+                    border = BorderStroke(1.2.dp, Yellow.copy(alpha = 0.45f))
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        if (filterMode == "blocked") Box(modifier = Modifier.size(6.dp).clip(CircleShape).background(Red))
-                        Text("Restricted ($restrictedCount)", color = if (filterMode == "blocked") Red else Dim, fontSize = 12.sp, fontWeight = if (filterMode == "blocked") FontWeight.Bold else FontWeight.Medium)
+                        Icon(Icons.Default.Security, null, tint = Yellow, modifier = Modifier.size(16.dp))
+                        Text("Chain-3 engine disabled", color = OnBg, fontSize = 12.sp, modifier = Modifier.weight(1f))
+                        TextButton(onClick = onRepairChain3, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) {
+                            Text("ENABLE", color = Yellow, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        }
                     }
                 }
             }
-            HorizontalDivider(color = Div, modifier = Modifier.padding(horizontal = 14.dp))
+
+            // Smart filter + sort chip bar
+            item {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    val chips = listOf(
+                        Triple("all", "All (${apps.size})", Green),
+                        Triple("blocked", "Restricted ($blockedCount)", Red),
+                        Triple("high_data", "50MB+ ($highDataCount)", Blue),
+                        Triple("active", "Active (${apps.size - blockedCount})", Green)
+                    )
+                    chips.forEach { (key, label, accent) ->
+                        val active = (filterMode == key)
+                        Surface(
+                            shape = RoundedCornerShape(20.dp),
+                            color = if (active) accent.copy(alpha = 0.12f) else Surf2,
+                            border = BorderStroke(1.2.dp, if (active) accent else CardBorder),
+                            modifier = Modifier.clickable { filterMode = if (active && key != "all") "all" else key }
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                if (active) Box(modifier = Modifier.size(6.dp).clip(CircleShape).background(accent))
+                                Text(label, color = if (active) accent else Dim, fontSize = 11.sp, fontWeight = if (active) FontWeight.Bold else FontWeight.Medium)
+                            }
+                        }
+                    }
+
+                    // Sort toggle chip
+                    val sortLabel = when (sortMode) {
+                        "data" -> "Sort: Data"
+                        "leaks" -> "Sort: Leaks"
+                        else -> "Sort: A–Z"
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(20.dp),
+                        color = Surf2,
+                        border = BorderStroke(1.2.dp, if (sortMode != "name") Green else CardBorder),
+                        modifier = Modifier.clickable {
+                            sortMode = when (sortMode) {
+                                "name" -> "data"
+                                "data" -> "leaks"
+                                else -> "name"
+                            }
+                        }
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(Icons.AutoMirrored.Filled.Sort, null, tint = if (sortMode != "name") Green else Dim, modifier = Modifier.size(13.dp))
+                            Text(sortLabel, color = if (sortMode != "name") Green else Dim, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                }
+                HorizontalDivider(color = Div, modifier = Modifier.padding(horizontal = 14.dp))
+            }
+
+            items(displayedApps, key = { it.packageName }) { app ->
+                val isSelected = selectedPackages.contains(app.packageName)
+                AppRow(
+                    app = app,
+                    showPkg = showPkg,
+                    isPermBlackout = quotaBlockedSet.contains(app.packageName),
+                    multiSelectMode = multiSelectMode,
+                    isSelected = isSelected,
+                    onLongPress = {
+                        if (!multiSelectMode) {
+                            multiSelectMode = true
+                            selectedPackages = setOf(app.packageName)
+                        }
+                    },
+                    onOpenPolicy = {
+                        if (multiSelectMode) {
+                            selectedPackages = if (isSelected) selectedPackages - app.packageName else selectedPackages + app.packageName
+                            if (selectedPackages.isEmpty()) multiSelectMode = false
+                        } else {
+                            onOpenPolicy(app)
+                        }
+                    }
+                )
+                HorizontalDivider(color = Div, modifier = Modifier.padding(start = 76.dp, end = 14.dp))
+            }
         }
 
-        items(displayedApps, key = { it.packageName }) { app ->
-            AppRow(
-                app = app,
-                showPkg = showPkg,
-                isPermBlackout = quotaBlockedSet.contains(app.packageName),
-                onOpenPolicy = { onOpenPolicy(app) }
-            )
-            HorizontalDivider(color = Div, modifier = Modifier.padding(start = 76.dp, end = 14.dp))
+        // Bulk Multi-Select Bottom Bar
+        AnimatedVisibility(
+            visible = multiSelectMode,
+            enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
+            exit = slideOutVertically(targetOffsetY = { it }) + fadeOut(),
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp)
+        ) {
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = Surf,
+                border = BorderStroke(1.2.dp, Green.copy(alpha = 0.45f)),
+                shadowElevation = 6.dp
+            ) {
+                Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                        Text("${selectedPackages.size} selected", color = OnBg, fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                        TextButton(
+                            onClick = {
+                                val visiblePkgs = displayedApps.map { it.packageName }.toSet()
+                                selectedPackages = if (selectedPackages.containsAll(visiblePkgs)) emptySet() else visiblePkgs
+                                if (selectedPackages.isEmpty()) multiSelectMode = false
+                            },
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                        ) {
+                            Text("All", color = Green, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        }
+                        IconButton(onClick = { multiSelectMode = false; selectedPackages = emptySet() }, modifier = Modifier.size(28.dp)) {
+                            Icon(Icons.Default.Close, null, tint = Dim, modifier = Modifier.size(16.dp))
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        listOf(
+                            Triple("Allow", Green, AppIsolationMode.ALLOWED),
+                            Triple("Shield", Yellow, AppIsolationMode.SMART_SHIELD),
+                            Triple("Blackout", Red, AppIsolationMode.TOTAL_BLACKOUT)
+                        ).forEach { (label, accent, mode) ->
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = accent.copy(alpha = 0.14f),
+                                border = BorderStroke(1.dp, accent.copy(alpha = 0.5f)),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clickable {
+                                        val targets = selectedPackages
+                                        multiSelectMode = false
+                                        selectedPackages = emptySet()
+                                        onBulkApply(targets, mode)
+                                    }
+                            ) {
+                                Box(modifier = Modifier.padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
+                                    Text(label, color = accent, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
-        item { Spacer(Modifier.height(12.dp)) }
     }
 }
 
 /* ─── App Row ─── */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun AppRow(
     app: AppInfo,
     showPkg: Boolean,
     isPermBlackout: Boolean = false,
+    multiSelectMode: Boolean = false,
+    isSelected: Boolean = false,
+    onLongPress: () -> Unit = {},
     onOpenPolicy: () -> Unit
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable { onOpenPolicy() }
+            .background(if (isSelected) Green.copy(alpha = 0.08f) else Color.Transparent)
+            .combinedClickable(
+                onClick = onOpenPolicy,
+                onLongClick = onLongPress
+            )
             .padding(horizontal = 14.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
+        if (multiSelectMode) {
+            Checkbox(
+                checked = isSelected,
+                onCheckedChange = { onOpenPolicy() },
+                colors = CheckboxDefaults.colors(checkedColor = Green, uncheckedColor = Dim, checkmarkColor = OnGreen),
+                modifier = Modifier.padding(end = 4.dp)
+            )
+        }
         // App icon — bordered and clear
         Box(
             modifier = Modifier
@@ -1896,6 +2345,21 @@ fun AppRow(
                         modifier = Modifier.weight(1f, fill = false)
                     )
                 }
+                if (app.todayBytes >= 100L * 1024L) {
+                    Spacer(Modifier.width(6.dp))
+                    Surface(
+                        shape = RoundedCornerShape(4.dp),
+                        color = Blue.copy(alpha = 0.12f)
+                    ) {
+                        Text(
+                            text = DataUsageManager.formatBytes(app.todayBytes),
+                            color = Blue,
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
+                        )
+                    }
+                }
                 val quota = app.dailyQuotaBytes
                 if (quota > 0L) {
                     val isQuotaBlocked = app.isBlackout && !isPermBlackout
@@ -1940,6 +2404,7 @@ fun AppRow(
                     Text(
                         text = when {
                             app.isBlackout || (app.wifiBlocked && app.dataBlocked) -> "Blackout"
+                            app.isSmartShield && app.strictBackground -> "Strict"
                             app.isSmartShield -> "Shield"
                             app.wifiBlocked -> "Wi-Fi Cut"
                             app.dataBlocked -> "Data Cut"
@@ -1951,12 +2416,14 @@ fun AppRow(
                     )
                 }
             }
-            Icon(
-                Icons.Default.ChevronRight,
-                contentDescription = null,
-                tint = Dim.copy(alpha = 0.4f),
-                modifier = Modifier.size(16.dp)
-            )
+            if (!multiSelectMode) {
+                Icon(
+                    Icons.Default.ChevronRight,
+                    contentDescription = null,
+                    tint = Dim.copy(alpha = 0.4f),
+                    modifier = Modifier.size(16.dp)
+                )
+            }
         }
     }
 }
@@ -2003,7 +2470,7 @@ fun ModernToastPill(
 fun AppPolicyBottomSheet(
     app: AppInfo,
     onDismiss: () -> Unit,
-    onApply: (mode: AppIsolationMode, quotaBytes: Long, wifiBlocked: Boolean, dataBlocked: Boolean) -> Unit
+    onApply: (mode: AppIsolationMode, quotaBytes: Long, wifiBlocked: Boolean, dataBlocked: Boolean, strictBackground: Boolean) -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val ctx = LocalContext.current
@@ -2015,6 +2482,8 @@ fun AppPolicyBottomSheet(
     }
     var currentMode by remember(app.packageName, app.baseIsolationMode) { mutableStateOf(app.baseIsolationMode) }
     var dailyQuota by remember(app.packageName) { mutableStateOf(app.dailyQuotaBytes) }
+    var strictBackground by remember(app.packageName, app.strictBackground) { mutableStateOf(app.strictBackground) }
+    var showCustomQuotaDialog by remember { mutableStateOf(false) }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -2149,6 +2618,28 @@ fun AppPolicyBottomSheet(
                         }
                     }
                 )
+
+                if (currentMode == AppIsolationMode.SMART_SHIELD) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (strictBackground) Yellow.copy(alpha = 0.1f) else Surf2,
+                        border = BorderStroke(1.dp, if (strictBackground) Yellow.copy(alpha = 0.45f) else CardBorder),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(Icons.Default.Security, null, tint = if (strictBackground) Yellow else Dim, modifier = Modifier.size(18.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Strict Push Block", color = OnBg, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                Text("Drop even FCM wake-ups via Chain-3", color = Dim, fontSize = 10.sp)
+                            }
+                            NetCordonSwitch(checked = strictBackground, onCheckedChange = { strictBackground = it })
+                        }
+                    }
+                }
 
                 // Mode 3: Total Blackout
                 PolicyModeCard(
@@ -2362,7 +2853,7 @@ fun AppPolicyBottomSheet(
                         )
                         Spacer(Modifier.height(4.dp))
                         Text(
-                            text = if (todayUsedBytes >= dailyQuota) "Limit hit · Blocked until midnight" else "Auto-blocks at daily limit",
+                            text = if (todayUsedBytes >= dailyQuota) "Limit hit · Blocked until midnight" else "80% warning · Auto-blocks at limit",
                             color = if (todayUsedBytes >= dailyQuota) Red else Dim,
                             fontSize = 10.sp
                         )
@@ -2370,44 +2861,115 @@ fun AppPolicyBottomSheet(
 
                     Spacer(Modifier.height(10.dp))
 
-                    // Preset Chips
-                    val presets = listOf(
+                    // Preset Chips (2 clean rows so nothing crowds on narrow phones)
+                    val presetsRow1 = listOf(
                         0L to "Off",
                         100L * 1024L * 1024L to "100M",
                         250L * 1024L * 1024L to "250M",
-                        500L * 1024L * 1024L to "500M",
+                        500L * 1024L * 1024L to "500M"
+                    )
+                    val presetsRow2 = listOf(
                         1024L * 1024L * 1024L to "1GB",
                         2048L * 1024L * 1024L to "2GB"
                     )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        presets.forEach { (bytes, label) ->
-                            val selected = (dailyQuota == bytes)
+                    val allPresetValues = (presetsRow1 + presetsRow2).map { it.first }.toSet()
+                    val isCustomSelected = dailyQuota > 0L && !allPresetValues.contains(dailyQuota)
+
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            presetsRow1.forEach { (bytes, label) ->
+                                val selected = (dailyQuota == bytes)
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = if (selected) Green.copy(alpha = 0.15f) else Surf,
+                                    border = BorderStroke(1.dp, if (selected) Green else CardBorder),
+                                    modifier = Modifier.weight(1f).clickable { dailyQuota = bytes }
+                                ) {
+                                    Box(modifier = Modifier.padding(vertical = 7.dp), contentAlignment = Alignment.Center) {
+                                        Text(label, color = if (selected) Green else Dim, fontSize = 11.sp, fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium)
+                                    }
+                                }
+                            }
+                        }
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            presetsRow2.forEach { (bytes, label) ->
+                                val selected = (dailyQuota == bytes)
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = if (selected) Green.copy(alpha = 0.15f) else Surf,
+                                    border = BorderStroke(1.dp, if (selected) Green else CardBorder),
+                                    modifier = Modifier.weight(1f).clickable { dailyQuota = bytes }
+                                ) {
+                                    Box(modifier = Modifier.padding(vertical = 7.dp), contentAlignment = Alignment.Center) {
+                                        Text(label, color = if (selected) Green else Dim, fontSize = 11.sp, fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium)
+                                    }
+                                }
+                            }
                             Surface(
                                 shape = RoundedCornerShape(8.dp),
-                                color = if (selected) Green.copy(alpha = 0.15f) else Surf,
-                                border = BorderStroke(1.dp, if (selected) Green else CardBorder),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .clickable {
-                                        dailyQuota = bytes
-                                    }
+                                color = if (isCustomSelected) Green.copy(alpha = 0.15f) else Surf,
+                                border = BorderStroke(1.dp, if (isCustomSelected) Green else CardBorder),
+                                modifier = Modifier.weight(2f).clickable { showCustomQuotaDialog = true }
                             ) {
-                                Box(
-                                    modifier = Modifier.padding(vertical = 6.dp),
-                                    contentAlignment = Alignment.Center
-                                ) {
+                                Box(modifier = Modifier.padding(vertical = 7.dp), contentAlignment = Alignment.Center) {
                                     Text(
-                                        text = label,
-                                        color = if (selected) Green else Dim,
-                                        fontSize = 10.sp,
-                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                        text = if (isCustomSelected) "Custom (${DataUsageManager.formatBytes(dailyQuota)})" else "Custom…",
+                                        color = if (isCustomSelected) Green else Dim,
+                                        fontSize = 11.sp,
+                                        fontWeight = if (isCustomSelected) FontWeight.Bold else FontWeight.Medium
                                     )
                                 }
                             }
                         }
+                    }
+
+                    if (showCustomQuotaDialog) {
+                        var quotaInput by remember { mutableStateOf(if (dailyQuota > 0L) (dailyQuota / (1024L * 1024L)).toString() else "") }
+                        var unitGb by remember { mutableStateOf(false) }
+                        var inputErr by remember { mutableStateOf(false) }
+                        AlertDialog(
+                            onDismissRequest = { showCustomQuotaDialog = false },
+                            containerColor = Surf,
+                            title = { Text("Custom Daily Limit", color = OnBg, fontSize = 16.sp, fontWeight = FontWeight.Bold) },
+                            text = {
+                                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    OutlinedTextField(
+                                        value = quotaInput,
+                                        onValueChange = { quotaInput = it; inputErr = false },
+                                        label = { Text(if (unitGb) "Limit in GB" else "Limit in MB") },
+                                        singleLine = true,
+                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                        isError = inputErr
+                                    )
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        FilterChip(selected = !unitGb, onClick = { unitGb = false }, label = { Text("MB") })
+                                        FilterChip(selected = unitGb, onClick = { unitGb = true }, label = { Text("GB") })
+                                    }
+                                    if (inputErr) {
+                                        Text("Enter a valid limit (1 MB – 100 GB)", color = Red, fontSize = 11.sp)
+                                    }
+                                }
+                            },
+                            confirmButton = {
+                                Button(
+                                    onClick = {
+                                        val parsed = PrefsManager.parseCustomQuotaBytes(quotaInput, unitGb)
+                                        if (parsed != null) {
+                                            dailyQuota = parsed
+                                            showCustomQuotaDialog = false
+                                        } else {
+                                            inputErr = true
+                                        }
+                                    },
+                                    colors = ButtonDefaults.buttonColors(containerColor = Green)
+                                ) {
+                                    Text("Set Limit", color = OnGreen, fontWeight = FontWeight.Bold)
+                                }
+                            },
+                            dismissButton = {
+                                TextButton(onClick = { showCustomQuotaDialog = false }) { Text("Cancel", color = Dim) }
+                            }
+                        )
                     }
                 }
             }
@@ -2432,7 +2994,7 @@ fun AppPolicyBottomSheet(
 
                 Button(
                     onClick = {
-                        onApply(currentMode, dailyQuota, !wifiAllowed, !dataAllowed)
+                        onApply(currentMode, dailyQuota, !wifiAllowed, !dataAllowed, strictBackground)
                     },
                     modifier = Modifier
                         .weight(1.4f)
@@ -4681,11 +5243,19 @@ fun LogsScreen(logs: List<String>) {
 fun SettingsScreen(
     isDarkMode: Boolean,
     onDarkModeChange: (Boolean) -> Unit,
+    isAmoledMode: Boolean = false,
+    onAmoledModeChange: (Boolean) -> Unit = {},
+    useDynamicColor: Boolean = false,
+    onDynamicColorChange: (Boolean) -> Unit = {},
     bootStart: Boolean,
     blockNotifs: Boolean,
     screenOffShield: Boolean,
     appLockEnabled: Boolean,
     serviceOn: Boolean,
+    chain3Enabled: Boolean? = null,
+    onRepairChain3: () -> Unit = {},
+    newAppAlertsEnabled: Boolean = false,
+    onNewAppAlertsChange: (Boolean) -> Unit = {},
     shizukuOk: Boolean, usageOk: Boolean, notifOk: Boolean, batteryOk: Boolean,
     onBoot: (Boolean) -> Unit,
     onBlockNotifs: (Boolean) -> Unit,
@@ -4700,13 +5270,20 @@ fun SettingsScreen(
     val ctx = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
     var floatingOn by remember { mutableStateOf(PrefsManager.isFloatingSpeedometerEnabled(ctx)) }
+    var speedCompact by remember { mutableStateOf(PrefsManager.isSpeedometerCompact(ctx)) }
+    var speedAutoHide by remember { mutableStateOf(PrefsManager.isSpeedometerAutoHideLandscape(ctx)) }
     var overlayGranted by remember { mutableStateOf(Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.canDrawOverlays(ctx)) }
+    var showKeepAliveDialog by remember { mutableStateOf(false) }
+    var autoBackupTs by remember { mutableStateOf(PrefsManager.getAutoBackupTimestamp(ctx)) }
     val settingsLifecycle = LocalLifecycleOwner.current
     DisposableEffect(settingsLifecycle) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 floatingOn = PrefsManager.isFloatingSpeedometerEnabled(ctx)
+                speedCompact = PrefsManager.isSpeedometerCompact(ctx)
+                speedAutoHide = PrefsManager.isSpeedometerAutoHideLandscape(ctx)
                 overlayGranted = Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.canDrawOverlays(ctx)
+                autoBackupTs = PrefsManager.getAutoBackupTimestamp(ctx)
             }
         }
         settingsLifecycle.lifecycle.addObserver(observer)
@@ -5146,6 +5723,81 @@ fun SettingsScreen(
                     )
                     if (i < 2) HorizontalDivider(color = Div)
                 }
+                HorizontalDivider(color = Div)
+                PrefRow(
+                    label = "Chain-3 Firewall Engine",
+                    sublabel = when (chain3Enabled) {
+                        true -> "Active · Kernel UID deny ready"
+                        false -> "Disabled · Tap Enable to restore"
+                        null -> "Connect Shizuku to check"
+                    },
+                    icon = Icons.Default.Security,
+                    iconTint = if (chain3Enabled == true) Green else if (chain3Enabled == false) Red else Dim,
+                    trailing = {
+                        when (chain3Enabled) {
+                            true -> Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = Green.copy(alpha = 0.14f),
+                                border = BorderStroke(1.dp, Green.copy(alpha = 0.4f))
+                            ) {
+                                Text("ON", color = Green, fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp))
+                            }
+                            false -> OutlinedButton(
+                                onClick = onRepairChain3,
+                                shape = RoundedCornerShape(20.dp),
+                                border = BorderStroke(1.2.dp, Red.copy(alpha = 0.6f)),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                                modifier = Modifier.height(30.dp)
+                            ) { Text("Enable", color = Red, fontSize = 11.sp, fontWeight = FontWeight.Bold) }
+                            null -> Text("—", color = Dim, fontSize = 12.sp)
+                        }
+                    }
+                )
+                HorizontalDivider(color = Div)
+                PrefRow(
+                    label = "Keep-Alive Guide",
+                    sublabel = "HyperOS / OEM autostart & lock",
+                    icon = Icons.Default.HealthAndSafety,
+                    iconTint = Blue,
+                    onClick = { showKeepAliveDialog = true },
+                    trailing = { Icon(Icons.Default.ChevronRight, null, tint = Dim, modifier = Modifier.size(18.dp)) }
+                )
+            }
+            if (showKeepAliveDialog) {
+                AlertDialog(
+                    onDismissRequest = { showKeepAliveDialog = false },
+                    containerColor = Surf,
+                    title = { Text("Keep NetCordon Alive", color = OnBg, fontSize = 16.sp, fontWeight = FontWeight.Bold) },
+                    text = {
+                        Text(
+                            text = "Some phones (Xiaomi/HyperOS, Oppo, Vivo, Realme) kill background apps when swiped away.\n\n" +
+                                "1. Open Recents → Long-press NetCordon → tap Lock icon.\n" +
+                                "2. App Info → Autostart / Background Autostart → ON.\n" +
+                                "3. Battery Saver → choose 'No restrictions'.",
+                            color = Dim,
+                            fontSize = 13.sp,
+                            lineHeight = 19.sp
+                        )
+                    },
+                    confirmButton = {
+                        Button(
+                            onClick = {
+                                showKeepAliveDialog = false
+                                try {
+                                    ctx.startActivity(
+                                        Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${ctx.packageName}"))
+                                    )
+                                } catch (_: Exception) {
+                                    onShowToast("Unable to open app info")
+                                }
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = Green)
+                        ) { Text("Open App Info", color = OnGreen, fontWeight = FontWeight.Bold) }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { showKeepAliveDialog = false }) { Text("Close", color = Dim) }
+                    }
+                )
             }
         }
 
@@ -5175,6 +5827,14 @@ fun SettingsScreen(
                     icon = Icons.Default.NotificationsOff,
                     iconTint = Blue,
                     trailing = { NetCordonSwitch(checked = blockNotifs, onCheckedChange = onBlockNotifs) }
+                )
+                HorizontalDivider(color = Div)
+                PrefRow(
+                    label = "New App Shield Alerts",
+                    sublabel = "Prompt Allow / Shield / Blackout",
+                    icon = Icons.Default.NewReleases,
+                    iconTint = Green,
+                    trailing = { NetCordonSwitch(checked = newAppAlertsEnabled, onCheckedChange = onNewAppAlertsChange) }
                 )
             }
         }
@@ -5241,6 +5901,42 @@ fun SettingsScreen(
                         )
                     }
                 )
+                if (floatingOn) {
+                    HorizontalDivider(color = Div)
+                    PrefRow(
+                        label = "Compact Speedometer",
+                        sublabel = "Speed only · Hide leak badge",
+                        icon = Icons.Default.Tune,
+                        iconTint = Blue,
+                        trailing = {
+                            NetCordonSwitch(
+                                checked = speedCompact,
+                                onCheckedChange = { v ->
+                                    speedCompact = v
+                                    PrefsManager.setSpeedometerCompact(ctx, v)
+                                    FloatingSpeedometerService.refresh(ctx)
+                                }
+                            )
+                        }
+                    )
+                    HorizontalDivider(color = Div)
+                    PrefRow(
+                        label = "Auto-Hide in Landscape",
+                        sublabel = "Hide bubble in games & videos",
+                        icon = Icons.Default.ScreenRotation,
+                        iconTint = Yellow,
+                        trailing = {
+                            NetCordonSwitch(
+                                checked = speedAutoHide,
+                                onCheckedChange = { v ->
+                                    speedAutoHide = v
+                                    PrefsManager.setSpeedometerAutoHideLandscape(ctx, v)
+                                    FloatingSpeedometerService.refresh(ctx)
+                                }
+                            )
+                        }
+                    )
+                }
                 HorizontalDivider(color = Div)
                 PrefRow(
                     label = "App Lock",
@@ -5336,6 +6032,37 @@ fun SettingsScreen(
                         } catch (e: Exception) {
                             backupDialogMessage = "Unable to open document picker: ${e.localizedMessage}"
                             showBackupDialog = true
+                        }
+                    },
+                    trailing = {
+                        Icon(Icons.Default.ChevronRight, null, tint = Dim, modifier = Modifier.size(18.dp))
+                    }
+                )
+
+                HorizontalDivider(color = Div)
+
+                val autoLabel = remember(autoBackupTs) {
+                    if (autoBackupTs > 0L) {
+                        val fmt = java.text.SimpleDateFormat("dd MMM, HH:mm", java.util.Locale.getDefault())
+                        "Last saved: ${fmt.format(java.util.Date(autoBackupTs))}"
+                    } else {
+                        "No snapshot yet"
+                    }
+                }
+                PrefRow(
+                    label = "Restore Auto-Backup",
+                    sublabel = autoLabel,
+                    icon = Icons.Default.Restore,
+                    iconTint = Blue,
+                    onClick = {
+                        val snapshot = PrefsManager.getAutoBackupJson(ctx)
+                        val summary = if (snapshot != null) PrefsManager.parseProfileSummary(snapshot) else null
+                        if (snapshot != null && summary != null) {
+                            importSummary = summary
+                            pendingJsonContent = snapshot
+                            showImportConfirmDialog = true
+                        } else {
+                            onShowToast("No auto-backup available yet")
                         }
                     },
                     trailing = {
@@ -5581,13 +6308,37 @@ fun SettingsScreen(
             SettingsCard {
                 PrefRow(
                     label = "Dark Mode",
-                    sublabel = if (isDarkMode) "AMOLED dark" else "Light theme",
+                    sublabel = if (isDarkMode) (if (isAmoledMode) "Pure AMOLED black" else "Dark theme") else "Light theme",
                     icon = if (isDarkMode) Icons.Default.DarkMode else Icons.Default.LightMode,
                     iconTint = if (isDarkMode) Blue else Yellow,
                     trailing = {
                         NetCordonSwitch(checked = isDarkMode, onCheckedChange = onDarkModeChange)
                     }
                 )
+                if (isDarkMode) {
+                    HorizontalDivider(color = Div)
+                    PrefRow(
+                        label = "Pure AMOLED Black",
+                        sublabel = "True #000000 background",
+                        icon = Icons.Default.Contrast,
+                        iconTint = OnBg,
+                        trailing = {
+                            NetCordonSwitch(checked = isAmoledMode, onCheckedChange = onAmoledModeChange)
+                        }
+                    )
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    HorizontalDivider(color = Div)
+                    PrefRow(
+                        label = "Dynamic Color",
+                        sublabel = "Match wallpaper (Material You)",
+                        icon = Icons.Default.Palette,
+                        iconTint = Green,
+                        trailing = {
+                            NetCordonSwitch(checked = useDynamicColor, onCheckedChange = onDynamicColorChange)
+                        }
+                    )
+                }
             }
         }
 
