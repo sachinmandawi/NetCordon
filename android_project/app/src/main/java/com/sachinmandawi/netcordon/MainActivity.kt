@@ -6344,6 +6344,49 @@ fun SettingsScreen(
 
         item { Spacer(Modifier.height(10.dp)) }
 
+        // ── Support (Optional · Copy-only) ──
+        item { SecHeader("Support") }
+        item {
+            val copyToClipboard: (String, String) -> Unit = { label, value ->
+                try {
+                    val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                    cm?.setPrimaryClip(android.content.ClipData.newPlainText(label, value))
+                    onShowToast("$label copied: $value")
+                } catch (_: Exception) {
+                    onShowToast("Unable to copy $label")
+                }
+            }
+            SettingsCard {
+                PrefRow(
+                    label = "UPI · darkcaptain@ybl",
+                    sublabel = "Tap to copy UPI ID",
+                    icon = Icons.Default.CurrencyRupee,
+                    iconTint = Green,
+                    onClick = { copyToClipboard("UPI ID", "darkcaptain@ybl") },
+                    trailing = {
+                        IconButton(onClick = { copyToClipboard("UPI ID", "darkcaptain@ybl") }) {
+                            Icon(Icons.Default.ContentCopy, contentDescription = "Copy UPI ID", tint = Dim, modifier = Modifier.size(18.dp))
+                        }
+                    }
+                )
+                HorizontalDivider(color = Div)
+                PrefRow(
+                    label = "Binance · 1138545342",
+                    sublabel = "Binance Pay ID · Tap to copy",
+                    icon = Icons.Default.Payments,
+                    iconTint = Yellow,
+                    onClick = { copyToClipboard("Binance Pay ID", "1138545342") },
+                    trailing = {
+                        IconButton(onClick = { copyToClipboard("Binance Pay ID", "1138545342") }) {
+                            Icon(Icons.Default.ContentCopy, contentDescription = "Copy Binance Pay ID", tint = Dim, modifier = Modifier.size(18.dp))
+                        }
+                    }
+                )
+            }
+        }
+
+        item { Spacer(Modifier.height(10.dp)) }
+
         // ── 6. About ──
         item { SecHeader("About") }
         item {

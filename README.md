@@ -78,6 +78,15 @@ cd NetCordon/android_project
 
 ---
 
+### ❤️ Support
+
+NetCordon is free, open-source, and ad-free. If it helps you, optional tips help keep development going:
+
+* **UPI (India):** `darkcaptain@ybl`
+* **Binance Pay ID (Global):** `1138545342`
+
+---
+
 <div align="center">
   <sub>Developed with ❤️ by <a href="https://github.com/sachinmandawi">Sachin Mandawi</a> · Licensed under <a href="LICENSE">MIT</a></sub>
 </div>
