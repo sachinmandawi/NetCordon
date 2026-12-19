@@ -25,6 +25,7 @@ class AppShieldService : Service() {
     private val shieldedPackages: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
     private val packageUidMap = java.util.concurrent.ConcurrentHashMap<String, Int>()
     private val serviceGeneration = java.util.concurrent.atomic.AtomicInteger(0)
+    private val reapplyRunnable = Runnable { reapplyAllGranularRules() }
 
     private val checkForegroundRunnable = object : Runnable {
         override fun run() {
@@ -507,10 +508,9 @@ class AppShieldService : Service() {
                 loadPersistedState()
             }
 
-            // Immediately enforce granular restrictions in background worker thread
-            handler.post {
-                reapplyAllGranularRules()
-            }
+            // Debounce rapid START/UPDATE bursts (e.g. cold launch + BootReceiver) to avoid duplicate Shizuku calls
+            handler.removeCallbacks(reapplyRunnable)
+            handler.postDelayed(reapplyRunnable, 250L)
 
             if (!isRunning) {
                 isRunning = true
@@ -664,6 +664,7 @@ class AppShieldService : Service() {
         val stopGen = serviceGeneration.incrementAndGet()
         isRunning = false
         if (::handler.isInitialized) {
+            handler.removeCallbacks(reapplyRunnable)
             handler.removeCallbacks(checkForegroundRunnable)
         }
         val allShielded = HashSet(

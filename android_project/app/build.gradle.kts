@@ -45,7 +45,8 @@ android {
             }
         }
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
             if (hasPersistentSigning) {
                 signingConfig = signingConfigs.getByName("persistent")
             }

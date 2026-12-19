@@ -1,4 +1,4 @@
-name: Android Debug Build & Test
+name: Android Build & Test
 
 on:
   push:
@@ -19,7 +19,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Set up JDK 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: "17"
@@ -42,20 +42,20 @@ jobs:
             echo "No persistent keystore secret configured; falling back to default debug keystore."
           fi
 
-      - name: Build Debug APK
+      - name: Build Signed Release APK
         env:
           ANDROID_VERSION_CODE: ${{ github.run_number }}
           NETCORDON_KEYSTORE_PASSWORD: ${{ secrets.NETCORDON_KEYSTORE_PASSWORD }}
           NETCORDON_KEY_ALIAS: ${{ secrets.NETCORDON_KEY_ALIAS }}
           NETCORDON_KEY_PASSWORD: ${{ secrets.NETCORDON_KEY_PASSWORD }}
-        run: ./gradlew assembleDebug --stacktrace
+        run: ./gradlew assembleRelease --stacktrace
 
-      - name: Upload Debug APK
+      - name: Upload Release APK
         uses: actions/upload-artifact@v4
         with:
-          name: netcordon-debug-apk
-          path: android_project/app/build/outputs/apk/debug/app-debug.apk
-          retention-days: 7
+          name: netcordon-release-apk
+          path: android_project/app/build/outputs/apk/release/*.apk
+          retention-days: 14
 
       - name: Run Unit Tests
         run: ./gradlew testDebugUnitTest --stacktrace

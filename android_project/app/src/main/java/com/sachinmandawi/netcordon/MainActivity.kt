@@ -4019,7 +4019,11 @@ fun AnalyticsScreen(apps: List<AppInfo>) {
                                         }
                                         usageGranted = hasUsageAccess(ctx)
                                         if (!usageGranted) {
-                                            ctx.startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                                            try {
+                                                ctx.startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                                            } catch (e: Exception) {
+                                                e.printStackTrace()
+                                            }
                                         } else {
                                             refreshStats()
                                         }
@@ -4772,7 +4776,11 @@ fun SettingsScreen(
                                     } else {
                                         val launchIntent = ctx.packageManager.getLaunchIntentForPackage("moe.shizuku.privileged.api")
                                         if (launchIntent != null) {
-                                            ctx.startActivity(launchIntent)
+                                            try {
+                                                ctx.startActivity(launchIntent)
+                                            } catch (e: Exception) {
+                                                onShowToast("Unable to open Shizuku")
+                                            }
                                         } else {
                                             try {
                                                 ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://shizuku.rikka.app")))
@@ -4949,7 +4957,11 @@ fun SettingsScreen(
                                         } else {
                                             val launchIntent = ctx.packageManager.getLaunchIntentForPackage("moe.shizuku.privileged.api")
                                             if (launchIntent != null) {
-                                                ctx.startActivity(launchIntent)
+                                                try {
+                                                    ctx.startActivity(launchIntent)
+                                                } catch (e: Exception) {
+                                                    onShowToast("Unable to open Shizuku")
+                                                }
                                             } else {
                                                 try {
                                                     ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://shizuku.rikka.app")))
@@ -5108,7 +5120,11 @@ fun SettingsScreen(
                                                             Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
                                                             Uri.parse("package:${ctx.packageName}")
                                                         )
-                                                        ctx.startActivity(intent)
+                                                        try {
+                                                            ctx.startActivity(intent)
+                                                        } catch (e: Exception) {
+                                                            onShowToast("Unable to open overlay settings")
+                                                        }
                                                     }
                                                 }
                                             }
@@ -5117,7 +5133,11 @@ fun SettingsScreen(
                                                 Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
                                                 Uri.parse("package:${ctx.packageName}")
                                             )
-                                            ctx.startActivity(intent)
+                                            try {
+                                                ctx.startActivity(intent)
+                                            } catch (e: Exception) {
+                                                onShowToast("Unable to open overlay settings")
+                                            }
                                         }
                                     }
                                 } else {
