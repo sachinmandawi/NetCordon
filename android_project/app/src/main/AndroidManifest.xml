@@ -45,13 +45,6 @@
                 android:resource="@xml/file_paths" />
         </provider>
 
-        <!-- Google Mobile Ads (AdMob) App ID -->
-        <!-- Production App ID: ca-app-pub-9886575848738700~1714349957 -->
-        <!-- Sample Test App ID (Used for instant offline/test debugging): -->
-        <meta-data
-            android:name="com.google.android.gms.ads.APPLICATION_ID"
-            android:value="ca-app-pub-3940256099942544~3347511713" />
-
         <!-- Shizuku Provider -->
         <provider
             android:name="rikka.shizuku.ShizukuProvider"

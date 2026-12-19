@@ -569,4 +569,29 @@ class FirewallLogicTest {
         testApps.forEach { selected.add(it.packageName) }
         assertEquals(4, selected.size)
     }
+
+    @Test
+    fun testIsolationCommandsSkipUnsupportedNetpolicyAndGuardIptables() {
+        val blackoutCmds = ShizukuManager.buildAppIsolationCommands(
+            packageName = "com.example.app",
+            uid = 10234,
+            mode = AppIsolationMode.TOTAL_BLACKOUT
+        )
+        val smartBgCmds = ShizukuManager.buildAppIsolationCommands(
+            packageName = "com.example.app",
+            uid = 10234,
+            mode = AppIsolationMode.SMART_SHIELD,
+            isForeground = false
+        )
+        val allowedCmds = ShizukuManager.buildAppIsolationCommands(
+            packageName = "com.example.app",
+            uid = 10234,
+            mode = AppIsolationMode.ALLOWED
+        )
+        val all = blackoutCmds + smartBgCmds + allowedCmds
+        org.junit.Assert.assertTrue(all.none { it.contains("set-uid-policy") })
+        org.junit.Assert.assertTrue(
+            all.filter { it.contains("iptables") }.all { it.startsWith("if [ \"$(id -u)\" = \"0\" ]; then ") }
+        )
+    }
 }

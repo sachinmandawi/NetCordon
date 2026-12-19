@@ -391,7 +391,6 @@ class MainActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
-        AdMobManager.init(this)
         isUnlocked.value = !PrefsManager.isAppLockEnabled(this)
         Shizuku.addRequestPermissionResultListener(shizukuPermListener)
 
@@ -587,9 +586,6 @@ fun NetCordonApp(
 
     /* ── Live Lifecycle & Tab Refresh: Keep permissions up-to-date in real time ── */
     val act = ctx.findActivity() as? MainActivity
-    var adFreeUntil by remember { mutableStateOf(PrefsManager.getAdFreeUntil(ctx)) }
-    var isAdFree by remember { mutableStateOf(PrefsManager.isAdFreeActive(ctx)) }
-    var showDoubleVipDialog by remember { mutableStateOf(false) }
     var toastMessage by remember { mutableStateOf<String?>(null) }
     val showModernToast: (String) -> Unit = { msg ->
         toastMessage = msg
@@ -598,43 +594,6 @@ fun NetCordonApp(
         if (toastMessage != null) {
             kotlinx.coroutines.delay(2000)
             toastMessage = null
-        }
-    }
-
-    val triggerWatchAdForVip: () -> Unit = {
-        val activity = ctx.findActivity()
-        if (activity != null) {
-            AdMobManager.showRewardedAd(
-                activity = activity,
-                onUserEarnedReward = { _ ->
-                    val newExpiry = PrefsManager.grantAdFreeHours(ctx, 12)
-                    adFreeUntil = newExpiry
-                    isAdFree = true
-                    showDoubleVipDialog = true
-                },
-                onAdFailed = { _ ->
-                    showModernToast("Ad loading…")
-                }
-            )
-        }
-    }
-
-    val triggerDoubleVipAd: () -> Unit = {
-        showDoubleVipDialog = false
-        val activity = ctx.findActivity()
-        if (activity != null) {
-            AdMobManager.showRewardedAd(
-                activity = activity,
-                onUserEarnedReward = { _ ->
-                    val newExpiry = PrefsManager.grantAdFreeDoubleBoost(ctx)
-                    adFreeUntil = newExpiry
-                    isAdFree = true
-                    showModernToast("🚀 48h VIP Active")
-                },
-                onAdFailed = { _ ->
-                    showModernToast("Ad loading…")
-                }
-            )
         }
     }
 
@@ -655,8 +614,6 @@ fun NetCordonApp(
                 usageOk = hasUsageAccess(ctx)
                 notifOk = hasNotificationPerm(ctx)
                 batteryOk = hasBatteryOptimizationIgnored(ctx)
-                adFreeUntil = PrefsManager.getAdFreeUntil(ctx)
-                isAdFree = PrefsManager.isAdFreeActive(ctx)
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -925,10 +882,6 @@ fun NetCordonApp(
                                             e.printStackTrace()
                                         }
                                         pushLog("${timestamp()}  I  Service: Master switch ON — Firewall active")
-                                        val activity = ctx.findActivity()
-                                        if (activity != null && PrefsManager.shouldShowInterstitial(ctx)) {
-                                            AdMobManager.showInterstitialAd(activity)
-                                        }
                                     } else {
                                         val intent = Intent(ctx, AppShieldService::class.java).apply {
                                             action = AppShieldService.ACTION_STOP
@@ -995,8 +948,6 @@ fun NetCordonApp(
                     showPkg         = showPkg,
                     shizukuOk       = shizukuOk,
                     serviceOn       = serviceOn,
-                    isAdFree        = isAdFree,
-                    onWatchAdForVip = triggerWatchAdForVip,
                     onShizukuRetry  = { shizukuOk = ShizukuManager.isShizukuAvailable() && ShizukuManager.hasShizukuPermission() },
                     onOpenPolicy    = { app -> selectedAppForPolicy = app }
                 )
@@ -1026,10 +977,6 @@ fun NetCordonApp(
                             if (v) {
                                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) ctx.startForegroundService(intent)
                                 else ctx.startService(intent)
-                                val activity = ctx.findActivity()
-                                if (activity != null && PrefsManager.shouldShowInterstitial(ctx)) {
-                                    AdMobManager.showInterstitialAd(activity)
-                                }
                             } else {
                                 ctx.startService(intent)
                                 coroutineScope.launch(Dispatchers.IO) {
@@ -1112,40 +1059,18 @@ fun NetCordonApp(
                                 minNotif = PrefsManager.isMinNotif(ctx)
                                 bootStart = PrefsManager.isStartOnBoot(ctx)
                                 showPkg = PrefsManager.isShowPkg(ctx)
-                                val activity = ctx.findActivity()
-                                if (activity != null && PrefsManager.shouldShowInterstitial(ctx)) {
-                                    AdMobManager.showInterstitialAd(activity)
-                                }
                             }
                         }
-                    },
-                    isAdFree = isAdFree,
-                    adFreeUntil = adFreeUntil,
-                    onWatchAdForVip = triggerWatchAdForVip,
-                    onResetPass = {
-                        adFreeUntil = 0L
-                        isAdFree = false
-                        showModernToast("Ads enabled")
                     },
                     onShowToast = showModernToast
                 )
             }
         }
 
-        /* ── Bottom Sticky Banner Ad (Visible on all screens when not ad-free) ── */
-        if (!isAdFree) {
-            AdMobManager.BannerAdView()
-        }
-
         /* ── Bottom Navigation Bar ── */
         NetCordonBottomBar(selectedTab = screen, onSelectTab = { newTab ->
             if (screen != newTab) {
                 screen = newTab
-                val activity = ctx.findActivity()
-                if (activity != null && PrefsManager.shouldShowNavInterstitial(ctx, intervalSeconds = 300)) {
-                    PrefsManager.recordNavInterstitialShown(ctx)
-                    AdMobManager.showInterstitialAd(activity)
-                }
             }
         })
 
@@ -1167,11 +1092,6 @@ fun NetCordonApp(
                     PrefsManager.setAppIsolationMode(ctx, pkg, mode)
                     PrefsManager.setAppDailyQuota(ctx, pkg, quotaBytes)
                     selectedAppForPolicy = null
-
-                    val activity = ctx.findActivity()
-                    if (activity != null && PrefsManager.shouldShowInterstitial(ctx)) {
-                        AdMobManager.showInterstitialAd(activity)
-                    }
 
                     // 3. Evaluate quota & enforce real network isolation via Shizuku on IO thread
                     coroutineScope.launch(Dispatchers.IO) {
@@ -1215,17 +1135,6 @@ fun NetCordonApp(
                         pushLog("${timestamp()}  ${if (ok) "I" else "W"}  Policy: ${curPolicyApp.appName} -> $modeLabel ${if (ok) "✓" else "(Check Shizuku)"}")
                     }
                 }
-            )
-        }
-
-        /* ── Double VIP Booster Dialog (Offer to double 12h pass to 48h) ── */
-        if (showDoubleVipDialog) {
-            DoubleVipBoosterDialog(
-                onDismiss = {
-                    showDoubleVipDialog = false
-                    showModernToast("🎉 12h VIP Active")
-                },
-                onWatchSecondAd = triggerDoubleVipAd
             )
         }
         }
@@ -1800,8 +1709,6 @@ fun MinimalPermRow(
 @Composable
 fun HomeContent(
     apps: List<AppInfo>, showPkg: Boolean, shizukuOk: Boolean, serviceOn: Boolean,
-    isAdFree: Boolean = false,
-    onWatchAdForVip: () -> Unit = {},
     onShizukuRetry: () -> Unit,
     onOpenPolicy: (AppInfo) -> Unit
 ) {
@@ -1847,115 +1754,6 @@ fun HomeContent(
                 ) {
                     Icon(Icons.Default.PauseCircle, null, tint = Yellow, modifier = Modifier.size(16.dp))
                     Text("Firewall paused — Toggle the switch above to activate", color = OnBg, fontSize = 12.sp, modifier = Modifier.weight(1f))
-                }
-            }
-        }
-
-        // ── 24h VIP Ad-Free Pass Banner Card (Hidden when user has claimed 24h pass) ──
-        if (!isAdFree) item {
-            Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 6.dp),
-                shape = RoundedCornerShape(14.dp),
-                color = Surf2,
-                border = BorderStroke(1.2.dp, Green.copy(alpha = 0.45f))
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    // Row 1: Icon + Title + FREE Badge
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(36.dp)
-                                .clip(CircleShape)
-                                .background(Green.copy(alpha = 0.15f))
-                                .border(1.dp, Green.copy(alpha = 0.35f), CircleShape),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                Icons.Default.CardGiftcard,
-                                null,
-                                tint = Green,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                        Column(modifier = Modifier.weight(1f)) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Text(
-                                    "12h VIP Pass (Double to 48h!)",
-                                    color = OnBg,
-                                    fontSize = 14.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Surface(
-                                    shape = RoundedCornerShape(4.dp),
-                                    color = Green.copy(alpha = 0.15f)
-                                ) {
-                                    Text(
-                                        "FREE",
-                                        color = Green,
-                                        fontSize = 9.sp,
-                                        fontWeight = FontWeight.ExtraBold,
-                                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
-                                    )
-                                }
-                            }
-                            Text(
-                                "Watch 1 short video for 12h pass (Double to 48h available!)",
-                                color = Dim,
-                                fontSize = 11.5.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-
-                    // Full-width CTA Button (Zero possibility of text wrapping or overflowing!)
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = Green,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { onWatchAdForVip() }
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 10.dp),
-                            horizontalArrangement = Arrangement.Center,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                Icons.Default.PlayArrow,
-                                null,
-                                tint = OnGreen,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(Modifier.width(6.dp))
-                            Text(
-                                "Watch Video for 12h Pass (Double to 48h)",
-                                color = OnGreen,
-                                fontSize = 12.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                softWrap = false
-                            )
-                        }
-                    }
                 }
             }
         }
@@ -2184,137 +1982,6 @@ fun ModernToastPill(
             )
         }
     }
-}
-
-/* ─── Double VIP Booster Dialog (Offer to double 12h pass to 48h / 2 Days) ─── */
-@Composable
-fun DoubleVipBoosterDialog(
-    onDismiss: () -> Unit,
-    onWatchSecondAd: () -> Unit
-) {
-    val theme = LocalThemeColors.current
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = theme.surf,
-        shape = RoundedCornerShape(22.dp),
-        title = null,
-        text = {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 8.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                // Rocket / Sparkle Icon Badge
-                Box(
-                    modifier = Modifier
-                        .size(56.dp)
-                        .clip(CircleShape)
-                        .background(Yellow.copy(alpha = 0.16f))
-                        .border(1.5.dp, Yellow.copy(alpha = 0.5f), CircleShape),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Bolt,
-                        contentDescription = null,
-                        tint = Yellow,
-                        modifier = Modifier.size(30.dp)
-                    )
-                }
-
-                Spacer(Modifier.height(14.dp))
-
-                Text(
-                    text = "🎉 12 Hours VIP Active!",
-                    color = theme.onBg,
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.Bold,
-                    textAlign = TextAlign.Center
-                )
-
-                Spacer(Modifier.height(4.dp))
-
-                Text(
-                    text = "Want to DOUBLE it to 48 Hours?",
-                    color = Green,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    textAlign = TextAlign.Center
-                )
-
-                Spacer(Modifier.height(14.dp))
-
-                // Highlight Card
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = theme.surf2,
-                    border = BorderStroke(1.dp, theme.cardBorder),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text("Current Pass", color = theme.dim, fontSize = 12.sp)
-                            Text("12 Hours", color = Yellow, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                        }
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text("🚀 Boosted Pass", color = theme.onBg, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                            Text("48 Hours (2 Days)", color = Green, fontSize = 13.sp, fontWeight = FontWeight.ExtraBold)
-                        }
-
-                        HorizontalDivider(color = theme.cardBorder.copy(alpha = 0.5f), thickness = 0.8.dp)
-
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Icon(Icons.Default.Check, null, tint = Green, modifier = Modifier.size(14.dp))
-                            Text("100% Zero banner ads across all screens", color = theme.dim, fontSize = 11.5.sp)
-                        }
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Icon(Icons.Default.Check, null, tint = Green, modifier = Modifier.size(14.dp))
-                            Text("Zero full-screen popups on any action", color = theme.dim, fontSize = 11.5.sp)
-                        }
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = onWatchSecondAd,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(48.dp),
-                shape = RoundedCornerShape(12.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = Green)
-            ) {
-                Icon(Icons.Default.PlayArrow, null, tint = OnGreen, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(6.dp))
-                Text("Double to 48 Hours (Watch 1 More)", color = OnGreen, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-            }
-        },
-        dismissButton = {
-            TextButton(
-                onClick = onDismiss,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Text("I'm happy with 12 Hours", color = theme.dim, fontSize = 12.sp)
-            }
-        }
-    )
 }
 
 /* ─── 3-Tier App Isolation Policy Bottom Sheet ─── */
@@ -3228,10 +2895,6 @@ fun SchedulesScreen(apps: List<AppInfo>) {
                 PrefsManager.saveSchedules(ctx, nextList)
                 ScheduleReceiver.schedule(ctx, newSched)
                 showAddCustomDialog = false
-                val activity = ctx.findActivity()
-                if (activity != null && PrefsManager.shouldShowInterstitial(ctx)) {
-                    AdMobManager.showInterstitialAd(activity)
-                }
             }
         )
     }
@@ -4949,185 +4612,12 @@ fun SettingsScreen(
     onLeakAlertsChange: (Boolean) -> Unit,
     onGrantUsage: () -> Unit, onGrantNotif: () -> Unit, onGrantBattery: () -> Unit, onGrantShizuku: () -> Unit,
     onReplayWalkthrough: () -> Unit,
-    isAdFree: Boolean = false,
-    adFreeUntil: Long = 0L,
-    onWatchAdForVip: () -> Unit = {},
-    onResetPass: () -> Unit = {},
     onProfileRestored: () -> Unit = {},
     onShowToast: (String) -> Unit = {}
 ) {
     val ctx = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
     LazyColumn(modifier = Modifier.fillMaxSize().background(BG)) {
-
-        // ── 0. Supporter VIP & Ad-Free Pass ──
-        item { SecHeader("Supporter VIP & Ad-Free Pass") }
-        item {
-            val remainingMillis = if (adFreeUntil > 0L) maxOf(0L, adFreeUntil - System.currentTimeMillis()) else PrefsManager.getAdFreeRemainingMillis(ctx)
-            val hoursLeft = remainingMillis / (1000 * 60 * 60)
-            val minutesLeft = (remainingMillis / (1000 * 60)) % 60
-
-            SettingsCard {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 14.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    // Top Row: Icon + Title + Status Pill
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(38.dp)
-                                    .clip(CircleShape)
-                                    .background(if (isAdFree) Green.copy(alpha = 0.15f) else Blue.copy(alpha = 0.15f))
-                                    .border(1.dp, if (isAdFree) Green.copy(alpha = 0.35f) else Blue.copy(alpha = 0.35f), CircleShape),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    if (isAdFree) Icons.Default.Shield else Icons.Default.CardGiftcard,
-                                    null,
-                                    tint = if (isAdFree) Green else Blue,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                            }
-                            Column(modifier = Modifier.weight(1f).padding(end = 6.dp)) {
-                                Text(
-                                    if (isAdFree) "VIP Ad-Free Pass" else "Free Standard Tier",
-                                    color = OnBg,
-                                    fontSize = 15.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    if (isAdFree) "Active • Zero Ads in App" else "Ads enabled on logs & stats",
-                                    color = if (isAdFree) Green else Dim,
-                                    fontSize = 12.sp,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-
-                        // Badge
-                        Surface(
-                            shape = RoundedCornerShape(6.dp),
-                            color = if (isAdFree) Green.copy(alpha = 0.15f) else Surf2,
-                            border = BorderStroke(1.dp, if (isAdFree) Green.copy(alpha = 0.4f) else CardBorder)
-                        ) {
-                            Text(
-                                text = if (isAdFree) "ACTIVE" else "INACTIVE",
-                                color = if (isAdFree) Green else Dim,
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
-                            )
-                        }
-                    }
-
-                    HorizontalDivider(color = CardBorder.copy(alpha = 0.6f))
-
-                    // Bottom Row: Time Remaining (Left) and Action Button (Right) - Zero overlap
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-                            Text(
-                                text = "TIME REMAINING",
-                                color = Dim,
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                letterSpacing = 0.5.sp
-                            )
-                            Text(
-                                text = if (isAdFree) "${hoursLeft}h ${minutesLeft}m remaining" else "0h 0m (Pass inactive)",
-                                color = if (isAdFree) Green else Dim,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-
-                        Surface(
-                            shape = RoundedCornerShape(10.dp),
-                            color = if (isAdFree) Surf2 else Green,
-                            border = BorderStroke(1.dp, if (isAdFree) Green.copy(alpha = 0.45f) else Color.Transparent),
-                            modifier = Modifier.clickable { onWatchAdForVip() }
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                Icon(
-                                    Icons.Default.PlayArrow,
-                                    null,
-                                    tint = if (isAdFree) Green else OnGreen,
-                                    modifier = Modifier.size(15.dp)
-                                )
-                                Text(
-                                    if (isAdFree) "+ Extend Pass" else "Get 12h Pass (Double to 48h)",
-                                    color = if (isAdFree) Green else OnGreen,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                    softWrap = false
-                                )
-                            }
-                        }
-                    }
-
-                    // Test Controls Row (Quickly test all ads on demand)
-                    HorizontalDivider(color = CardBorder.copy(alpha = 0.4f))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        TextButton(
-                            onClick = {
-                                val act = ctx.findActivity()
-                                if (act != null) {
-                                    AdMobManager.showInterstitialAd(act, force = true)
-                                }
-                            },
-                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp)
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Icon(Icons.Default.Bolt, null, tint = Yellow, modifier = Modifier.size(14.dp))
-                                Text("Test Interstitial", color = Yellow, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
-                            }
-                        }
-
-                        if (isAdFree) {
-                            TextButton(
-                                onClick = {
-                                    PrefsManager.resetAdFreePass(ctx)
-                                    onResetPass()
-                                },
-                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp)
-                            ) {
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    Icon(Icons.Default.Refresh, null, tint = Red.copy(alpha = 0.85f), modifier = Modifier.size(14.dp))
-                                    Text("Reset Pass (Show Ads)", color = Red.copy(alpha = 0.85f), fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
 
         // ── 1. Core Engine & System Permissions ──
         item { SecHeader("Core Engine & Permissions") }

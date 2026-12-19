@@ -40,9 +40,6 @@ object PrefsManager {
     private const val KEY_SMART_SHIELD_PACKAGES = "smart_shield_packages"
     private const val KEY_SHIELDED_PACKAGES     = "shielded_packages"
     private const val KEY_BASE_FIREWALL_MODES   = "base_firewall_modes"
-    private const val KEY_AD_FREE_UNTIL         = "ad_free_until_timestamp"
-    private const val KEY_LAST_INTERSTITIAL     = "last_interstitial_shown_timestamp"
-    private const val KEY_LAST_NAV_INTERSTITIAL = "last_nav_interstitial_ts"
 
     private fun getPrefs(context: Context): SharedPreferences {
         return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -766,70 +763,6 @@ object PrefsManager {
             e.printStackTrace()
             false
         }
-    }
-
-    /* ── 24h VIP Ad-Free Pass & Monetization ── */
-    fun getAdFreeUntil(context: Context): Long {
-        return getPrefs(context).getLong(KEY_AD_FREE_UNTIL, 0L)
-    }
-
-    fun isAdFreeActive(context: Context): Boolean {
-        return System.currentTimeMillis() < getAdFreeUntil(context)
-    }
-
-    fun getAdFreeRemainingMillis(context: Context): Long {
-        val remaining = getAdFreeUntil(context) - System.currentTimeMillis()
-        return if (remaining > 0L) remaining else 0L
-    }
-
-    fun grantAdFreeHours(context: Context, hours: Long = 12): Long {
-        val now = System.currentTimeMillis()
-        val currentExpiry = getAdFreeUntil(context)
-        val baseTime = if (currentExpiry > now) currentExpiry else now
-        val additionalMillis = hours * 60 * 60 * 1000L
-        // Cap max stacked time to 72 hours from now
-        val maxAllowedExpiry = now + (72 * 60 * 60 * 1000L)
-        val newExpiry = (baseTime + additionalMillis).coerceAtMost(maxAllowedExpiry)
-        getPrefs(context).edit().putLong(KEY_AD_FREE_UNTIL, newExpiry).apply()
-        return newExpiry
-    }
-
-    fun grantAdFreeDoubleBoost(context: Context): Long {
-        val now = System.currentTimeMillis()
-        val targetExpiry = now + (48 * 60 * 60 * 1000L) // 2 Full Days (48h)
-        val currentExpiry = getAdFreeUntil(context)
-        val baseTime = if (currentExpiry > now) currentExpiry else now
-        val boostedExpiry = (baseTime + (36 * 60 * 60 * 1000L)).coerceAtLeast(targetExpiry)
-        val maxAllowedExpiry = now + (72 * 60 * 60 * 1000L)
-        val newExpiry = boostedExpiry.coerceAtMost(maxAllowedExpiry)
-        getPrefs(context).edit().putLong(KEY_AD_FREE_UNTIL, newExpiry).apply()
-        return newExpiry
-    }
-
-    fun resetAdFreePass(context: Context) {
-        getPrefs(context).edit().remove(KEY_AD_FREE_UNTIL).apply()
-    }
-
-    fun shouldShowInterstitial(context: Context, minIntervalSeconds: Long = 20): Boolean {
-        if (isAdFreeActive(context)) return false
-        val lastShown = getPrefs(context).getLong(KEY_LAST_INTERSTITIAL, 0L)
-        val elapsed = System.currentTimeMillis() - lastShown
-        return elapsed >= (minIntervalSeconds * 1000L)
-    }
-
-    fun recordInterstitialShown(context: Context) {
-        getPrefs(context).edit().putLong(KEY_LAST_INTERSTITIAL, System.currentTimeMillis()).apply()
-    }
-
-    fun shouldShowNavInterstitial(context: Context, intervalSeconds: Long = 300): Boolean {
-        if (isAdFreeActive(context)) return false
-        val lastShown = getPrefs(context).getLong(KEY_LAST_NAV_INTERSTITIAL, 0L)
-        val elapsed = System.currentTimeMillis() - lastShown
-        return elapsed >= (intervalSeconds * 1000L)
-    }
-
-    fun recordNavInterstitialShown(context: Context) {
-        getPrefs(context).edit().putLong(KEY_LAST_NAV_INTERSTITIAL, System.currentTimeMillis()).apply()
     }
 }
 

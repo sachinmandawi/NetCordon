@@ -50,9 +50,15 @@ object ShizukuManager {
     }
 
     /**
-     * Executes ADB shell command via Shizuku binder or Root shell fallback.
+     * Executes ADB shell command via Shizuku binder or local shell fallback.
+     * Uses blocking process.waitFor() on a daemon thread because ShizukuRemoteProcess
+     * throws IllegalArgumentException from exitValue() inside Process.waitFor(long, TimeUnit).
      */
-    fun executeCommand(command: String, callback: ((Boolean, String) -> Unit)? = null): Boolean {
+    fun executeCommand(
+        command: String,
+        callback: ((Boolean, String) -> Unit)? = null,
+        timeoutMs: Long = 6_000L
+    ): Boolean {
         return try {
             val process: Process = if (hasShizukuPermission()) {
                 newProcessMethod.invoke(null, arrayOf("sh", "-c", command), null, null) as Process
@@ -60,15 +66,20 @@ object ShizukuManager {
                 Runtime.getRuntime().exec(arrayOf("sh", "-c", command))
             }
 
-            val output = StringBuilder()
-            val readerThread = Thread {
+            val outBuf = StringBuilder()
+            val errBuf = StringBuilder()
+            val outThread = Thread {
                 try {
-                    val outText = process.inputStream.bufferedReader().use { it.readText() }
-                    if (outText.isNotEmpty()) output.append(outText)
-                    if (output.isEmpty()) {
-                        val errText = process.errorStream.bufferedReader().use { it.readText() }
-                        if (errText.isNotEmpty()) output.append(errText)
-                    }
+                    outBuf.append(process.inputStream.bufferedReader().use { it.readText() })
+                } catch (_: Exception) {
+                }
+            }.apply {
+                isDaemon = true
+                start()
+            }
+            val errThread = Thread {
+                try {
+                    errBuf.append(process.errorStream.bufferedReader().use { it.readText() })
                 } catch (_: Exception) {
                 }
             }.apply {
@@ -76,30 +87,54 @@ object ShizukuManager {
                 start()
             }
 
-            val finished = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                process.waitFor(4, java.util.concurrent.TimeUnit.SECONDS)
-            } else {
-                process.waitFor() == 0
+            val exitHolder = java.util.concurrent.atomic.AtomicInteger(Int.MIN_VALUE)
+            val waitError = java.util.concurrent.atomic.AtomicReference<Throwable?>(null)
+            val waitThread = Thread {
+                try {
+                    exitHolder.set(process.waitFor())
+                } catch (t: Throwable) {
+                    waitError.set(t)
+                }
+            }.apply {
+                isDaemon = true
+                start()
             }
 
-            if (!finished) {
+            waitThread.join(timeoutMs)
+            val timedOut = waitThread.isAlive
+            if (timedOut) {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                     process.destroyForcibly()
                 } else {
                     process.destroy()
                 }
-            } else {
-                readerThread.join(500)
+                waitThread.join(500)
             }
 
-            val exitCode = if (finished) process.exitValue() else -1
+            outThread.join(500)
+            errThread.join(500)
+
+            val thrown = waitError.get()
+            if (thrown != null) {
+                throw thrown
+            }
+
+            val exitCode = if (timedOut || exitHolder.get() == Int.MIN_VALUE) -1 else exitHolder.get()
             val success = exitCode == 0
-            Log.d(TAG, "Command: '$command' | Exit: $exitCode | Output: ${output.toString().trim()}")
-            callback?.invoke(success, output.toString().trim())
+            val outText = outBuf.toString().trim()
+            val errText = errBuf.toString().trim()
+            val combinedOutput = when {
+                timedOut -> if (errText.isNotEmpty()) "Timed out after ${timeoutMs}ms: $errText" else "Timed out after ${timeoutMs}ms"
+                outText.isNotEmpty() && !success && errText.isNotEmpty() -> "$outText\n$errText"
+                outText.isNotEmpty() -> outText
+                else -> errText
+            }
+            Log.d(TAG, "Command: '$command' | Exit: $exitCode | Output: $combinedOutput")
+            callback?.invoke(success, combinedOutput)
             success
-        } catch (e: Exception) {
-            Log.e(TAG, "Failed executing command: $command", e)
-            callback?.invoke(false, e.localizedMessage ?: "Execution Error")
+        } catch (t: Throwable) {
+            Log.e(TAG, "Failed executing command: $command", t)
+            callback?.invoke(false, t.localizedMessage ?: "Execution Error")
             false
         }
     }
@@ -156,12 +191,11 @@ object ShizukuManager {
                     commands.add("cmd appops set $packageName ACCESS_NOTIFICATIONS allow")
                 }
 
-                commands.add("iptables -D OUTPUT -m owner --uid-owner $uid -j DROP 2>/dev/null; iptables -I OUTPUT -m owner --uid-owner $uid -j DROP 2>/dev/null; ip6tables -D OUTPUT -m owner --uid-owner $uid -j DROP 2>/dev/null; ip6tables -I OUTPUT -m owner --uid-owner $uid -j DROP 2>/dev/null")
+                commands.add("if [ \"$(id -u)\" = \"0\" ]; then iptables -D OUTPUT -m owner --uid-owner $uid -j DROP 2>/dev/null; iptables -I OUTPUT -m owner --uid-owner $uid -j DROP 2>/dev/null; ip6tables -D OUTPUT -m owner --uid-owner $uid -j DROP 2>/dev/null; ip6tables -I OUTPUT -m owner --uid-owner $uid -j DROP 2>/dev/null; fi")
             }
             AppIsolationMode.SMART_SHIELD -> {
                 if (isForeground) {
                     commands.add("cmd connectivity set-package-networking-enabled true $packageName")
-                    commands.add("cmd netpolicy set-uid-policy $uid 0")
                     commands.add("cmd netpolicy remove restrict-background-blacklist $uid")
                     commands.add("cmd appops set $packageName RUN_IN_BACKGROUND allow")
                     commands.add("cmd appops set $packageName RUN_ANY_IN_BACKGROUND allow")
@@ -169,11 +203,10 @@ object ShizukuManager {
                     commands.add("am set-standby-bucket $packageName active")
                     commands.add("cmd appops set $packageName POST_NOTIFICATION allow")
                     commands.add("cmd appops set $packageName ACCESS_NOTIFICATIONS allow")
-                    commands.add("iptables -D OUTPUT -m owner --uid-owner $uid -j DROP 2>/dev/null; ip6tables -D OUTPUT -m owner --uid-owner $uid -j DROP 2>/dev/null")
+                    commands.add("if [ \"$(id -u)\" = \"0\" ]; then iptables -D OUTPUT -m owner --uid-owner $uid -j DROP 2>/dev/null; ip6tables -D OUTPUT -m owner --uid-owner $uid -j DROP 2>/dev/null; fi")
                 } else {
                     commands.add("cmd connectivity set-package-networking-enabled true $packageName")
-                    commands.add("iptables -D OUTPUT -m owner --uid-owner $uid -j DROP 2>/dev/null; ip6tables -D OUTPUT -m owner --uid-owner $uid -j DROP 2>/dev/null")
-                    commands.add("cmd netpolicy set-uid-policy $uid 1")
+                    commands.add("if [ \"$(id -u)\" = \"0\" ]; then iptables -D OUTPUT -m owner --uid-owner $uid -j DROP 2>/dev/null; ip6tables -D OUTPUT -m owner --uid-owner $uid -j DROP 2>/dev/null; fi")
                     commands.add("cmd netpolicy add restrict-background-blacklist $uid")
                     commands.add("cmd appops set $packageName RUN_IN_BACKGROUND ignore")
                     commands.add("cmd appops set $packageName RUN_ANY_IN_BACKGROUND ignore")
@@ -191,7 +224,6 @@ object ShizukuManager {
             }
             AppIsolationMode.ALLOWED -> {
                 commands.add("cmd connectivity set-package-networking-enabled true $packageName")
-                commands.add("cmd netpolicy set-uid-policy $uid 0")
                 commands.add("cmd netpolicy remove restrict-background-blacklist $uid")
                 commands.add("cmd appops set $packageName RUN_IN_BACKGROUND allow")
                 commands.add("cmd appops set $packageName RUN_ANY_IN_BACKGROUND allow")
@@ -199,7 +231,7 @@ object ShizukuManager {
                 commands.add("cmd appops set $packageName POST_NOTIFICATION allow")
                 commands.add("cmd appops set $packageName ACCESS_NOTIFICATIONS allow")
                 commands.add("am set-standby-bucket $packageName active")
-                commands.add("iptables -D OUTPUT -m owner --uid-owner $uid -j DROP 2>/dev/null; ip6tables -D OUTPUT -m owner --uid-owner $uid -j DROP 2>/dev/null")
+                commands.add("if [ \"$(id -u)\" = \"0\" ]; then iptables -D OUTPUT -m owner --uid-owner $uid -j DROP 2>/dev/null; ip6tables -D OUTPUT -m owner --uid-owner $uid -j DROP 2>/dev/null; fi")
             }
         }
         return commands
@@ -227,7 +259,8 @@ object ShizukuManager {
                 )
             )
         }
-        return executeCommand(allCommands.joinToString("; "))
+        val timeoutMs = (6_000L + rules.size * 1_500L).coerceAtMost(30_000L)
+        return executeCommand(allCommands.joinToString("; "), timeoutMs = timeoutMs)
     }
 
     /**
