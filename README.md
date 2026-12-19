@@ -57,7 +57,7 @@
 
 ### ⬇️ Download
 
-Grab the latest signed, ad-free release APK (~1.89 MB) from [GitHub Releases](https://github.com/sachinmandawi/NetCordon/releases/latest).
+Grab the latest signed, ad-free release APK (~2.09 MB) from [GitHub Releases](https://github.com/sachinmandawi/NetCordon/releases/latest).
 
 ---
 
