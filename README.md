@@ -31,17 +31,25 @@
 
 ### 📸 Screenshots
 
-| Firewall Home | Restricted Apps | 3-Tier Policy Sheet |
-| :---: | :---: | :---: |
-| <img src="screenshots/01-firewall-home.jpg" alt="Firewall Home" width="230" /> | <img src="screenshots/02-restricted-apps.jpg" alt="Restricted Apps" width="230" /> | <img src="screenshots/03-app-policy-sheet.jpg" alt="App Policy Sheet" width="230" /> |
-
-| Schedules | Add Schedule | App Selector |
-| :---: | :---: | :---: |
-| <img src="screenshots/04-schedules.jpg" alt="Schedules" width="230" /> | <img src="screenshots/05-add-schedule.jpg" alt="Add Schedule" width="230" /> | <img src="screenshots/06-schedule-apps.jpg" alt="Configure Schedule Apps" width="230" /> |
-
-| Analytics & Leak Radar | Live Logs | Settings |
-| :---: | :---: | :---: |
-| <img src="screenshots/07-analytics.jpg" alt="Analytics & Leak Radar" width="230" /> | <img src="screenshots/08-logs.jpg" alt="Live Logs" width="230" /> | <img src="screenshots/09-settings.jpg" alt="Settings" width="230" /> |
+<div align="center">
+  <table>
+    <tr>
+      <td align="center"><img src="screenshots/01-firewall-home.jpg" alt="Firewall Home" width="230" /><br /><sub><b>Firewall Home</b></sub></td>
+      <td align="center"><img src="screenshots/02-restricted-apps.jpg" alt="Restricted Apps" width="230" /><br /><sub><b>Restricted Apps</b></sub></td>
+      <td align="center"><img src="screenshots/03-app-policy-sheet.jpg" alt="3-Tier Policy Sheet" width="230" /><br /><sub><b>Policy Sheet</b></sub></td>
+    </tr>
+    <tr>
+      <td align="center"><img src="screenshots/04-schedules.jpg" alt="Schedules" width="230" /><br /><sub><b>Schedules</b></sub></td>
+      <td align="center"><img src="screenshots/05-add-schedule.jpg" alt="Add Schedule" width="230" /><br /><sub><b>Add Schedule</b></sub></td>
+      <td align="center"><img src="screenshots/06-schedule-apps.jpg" alt="App Selector" width="230" /><br /><sub><b>App Selector</b></sub></td>
+    </tr>
+    <tr>
+      <td align="center"><img src="screenshots/07-analytics.jpg" alt="Analytics & Leak Radar" width="230" /><br /><sub><b>Analytics</b></sub></td>
+      <td align="center"><img src="screenshots/08-logs.jpg" alt="Live Logs" width="230" /><br /><sub><b>Live Logs</b></sub></td>
+      <td align="center"><img src="screenshots/09-settings.jpg" alt="Settings" width="230" /><br /><sub><b>Settings</b></sub></td>
+    </tr>
+  </table>
+</div>
 
 ---
 
