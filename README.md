@@ -19,13 +19,31 @@
 
 ### ✨ Highlights
 
-* **Zero Root & Zero VPN** — Direct OS network control via Shizuku ADB binder. No battery drain, and works alongside your real VPN.
+* **Zero Root, Zero VPN & Zero Ads** — Direct OS network control via Shizuku ADB binder. Free, open-source, no battery drain, and works alongside your real VPN.
 * **Smart Shield (Single-Tick ✓)** — Auto-cuts background traffic when an app is closed or screen is locked. Restores instantly when reopened.
-* **Total Blackout** — 100% internet drop for chosen apps on Wi-Fi and Mobile data.
-* **Distraction-Free Muting** — Blocks background popups, alerts, and vibrations from restricted apps.
-* **Floating Speedometer** — Real-time live download/upload speed overlay and leak radar.
-* **Biometric Security** — Fingerprint, Face unlock, and PIN/Pattern app lock.
-* **In-App Updater** — 1-tap direct update engine without uninstalling.
+* **Total Blackout** — 100% internet drop for chosen apps on Wi-Fi and Mobile data, plus per-network rules and daily data quotas.
+* **Scheduled Firewall** — Custom timers for bedtime, study, work, or gaming with repeat days and instant rule restore.
+* **Analytics & Leak Radar** — Per-app Wi-Fi/Mobile usage stats, estimated data saved, and background activity alerts.
+* **Floating Speedometer & Biometric Lock** — Draggable live speed overlay and Fingerprint/PIN app lock (auto-locks on screen off).
+* **Lightweight & Signed Updates** — R8-minified ~1.85 MB release APK with persistent signing for seamless in-place updates and GitHub release checks.
+
+---
+
+### 📸 Screenshots
+
+| Firewall Home | Restricted Apps | 3-Tier Policy Sheet | Schedules |
+| :---: | :---: | :---: | :---: |
+| <img src="screenshots/01-firewall-home.jpg" alt="Firewall Home" width="200" /> | <img src="screenshots/02-restricted-apps.jpg" alt="Restricted Apps" width="200" /> | <img src="screenshots/03-app-policy-sheet.jpg" alt="App Policy Sheet" width="200" /> | <img src="screenshots/04-schedules.jpg" alt="Schedules" width="200" /> |
+
+| Add Schedule | Analytics & Leak Radar | Live Logs | Settings |
+| :---: | :---: | :---: | :---: |
+| <img src="screenshots/05-add-schedule.jpg" alt="Add Schedule" width="200" /> | <img src="screenshots/06-analytics.jpg" alt="Analytics" width="200" /> | <img src="screenshots/07-logs.jpg" alt="Live Logs" width="200" /> | <img src="screenshots/08-settings.jpg" alt="Settings" width="200" /> |
+
+---
+
+### ⬇️ Download
+
+Grab the latest signed, ad-free release APK (~1.85 MB) from [GitHub Releases](https://github.com/sachinmandawi/NetCordon/releases/latest).
 
 ---
 
