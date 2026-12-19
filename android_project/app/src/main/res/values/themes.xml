@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <style name="Theme.SmartFirewall" parent="Theme.AppCompat.DayNight.NoActionBar">
-        <item name="android:statusBarColor">#1F1F1F</item>
-        <item name="android:navigationBarColor">#1A1A1A</item>
-        <item name="android:windowBackground">#1A1A1A</item>
+        <item name="android:statusBarColor">#F1F5F2</item>
+        <item name="android:navigationBarColor">#F1F5F2</item>
+        <item name="android:windowBackground">#F1F5F2</item>
     </style>
 </resources>

@@ -97,36 +97,36 @@ data class NetCordonThemeColors(
 val LightColors = NetCordonThemeColors(
     bg         = Color(0xFFF1F5F2),
     surf       = Color(0xFFFFFFFF),
-    surf2      = Color(0xFFE4ECE6),
-    div        = Color(0xFFD0DDD4),
-    onBg       = Color(0xFF111714),
-    dim        = Color(0xFF5A6B62),
+    surf2      = Color(0xFFE5EDE7),
+    div        = Color(0xFFD2DFD6),
+    onBg       = Color(0xFF101713),
+    dim        = Color(0xFF485A51),   // crisp WCAG-safe secondary text in light mode
     green      = Color(0xFF00875A),
     onGreen    = Color(0xFFFFFFFF),
     red        = Color(0xFFCF2020),
-    yellow     = Color(0xFFCC7000),
+    yellow     = Color(0xFFB45309),   // rich amber with strong contrast on white/light surfaces
     blue       = Color(0xFF0369A1),
     tBg        = Color(0xFFFFFFFF),
-    switchTrack= Color(0xFFD0DDD4),
-    cardBorder = Color(0xFFBACBC0),   // distinct, crisp box border in light mode
+    switchTrack= Color(0xFFCBD8CF),
+    cardBorder = Color(0xFFC2D1C7),   // clean, subtle box border in light mode
     isDark     = false
 )
 
 val DarkColors = NetCordonThemeColors(
-    bg         = Color(0xFF040605),   // deep AMOLED near-black
-    surf       = Color(0xFF0E1310),   // rich dark slate surface
-    surf2      = Color(0xFF161E19),   // clearly elevated box surface
-    div        = Color(0xFF222C25),   // dark divider
-    onBg       = Color(0xFFECF2EE),   // near-white text
-    dim        = Color(0xFF6B7D72),   // muted grey-green
-    green      = Color(0xFF00E676),   // vivid neon green — pops on deep dark
-    onGreen    = Color(0xFF003816),   // deep dark green — crisp contrast on neon green
-    red        = Color(0xFFFF5370),   // vivid red
+    bg         = Color(0xFF050806),   // deep AMOLED near-black
+    surf       = Color(0xFF0F1612),   // rich dark slate surface
+    surf2      = Color(0xFF18221C),   // clearly elevated box surface
+    div        = Color(0xFF233028),   // crisp dark divider
+    onBg       = Color(0xFFF0F5F2),   // crisp near-white text
+    dim        = Color(0xFF8EA396),   // readable muted sage (6.7:1 contrast on cards)
+    green      = Color(0xFF00E676),   // vivid neon green
+    onGreen    = Color(0xFF003314),   // deep dark green contrast on neon green
+    red        = Color(0xFFFF5370),   // vivid coral red
     yellow     = Color(0xFFFFD740),   // vivid amber
     blue       = Color(0xFF40C4FF),   // vivid cyan-blue
-    tBg        = Color(0xFF080D0A),   // toolbar — slightly lighter than bg
-    switchTrack= Color(0xFF202A23),   // dark switch track
-    cardBorder = Color(0xFF2E3E34),   // crisp, eye-catching box border in dark mode
+    tBg        = Color(0xFF090F0B),   // toolbar slightly elevated from bg
+    switchTrack= Color(0xFF26332B),   // clear inactive switch track
+    cardBorder = Color(0xFF2B3B31),   // crisp card outline in dark mode
     isDark     = true
 )
 
@@ -1186,48 +1186,48 @@ fun OnboardingWalkthroughScreen(
     val slides = remember(greenColor, yellowColor, redColor, blueColor) {
         listOf(
             WalkthroughSlide(
-                badge = "NO-VPN • OPEN SOURCE",
+                badge = "ROOTLESS • FREE",
                 badgeColor = greenColor,
-                title = "No-VPN Android Firewall",
-                subtitle = "Direct Shizuku kernel control with zero battery drain.",
+                title = "No-VPN Firewall",
+                subtitle = "Direct Shizuku control. Zero battery drain.",
                 useAppLogo = true,
                 bullets = listOf(
-                    Pair("⚡ Zero battery drain & no VPN tunnels", greenColor),
-                    Pair("🛡️ 100% On-device, open-source & free", blueColor)
+                    Pair("⚡ Works alongside your real VPN", greenColor),
+                    Pair("🛡️ Open-source · Zero ads", blueColor)
                 )
             ),
             WalkthroughSlide(
-                badge = "3 ISOLATION MODES",
+                badge = "3 MODES",
                 badgeColor = yellowColor,
-                title = "Smart Control for Every App",
-                subtitle = "Tap any app card from your dashboard to switch mode:",
+                title = "Tap to Control",
+                subtitle = "Choose a rule for any app:",
                 iconVector = Icons.Default.Shield,
                 bullets = listOf(
-                    Pair("🟢 Allowed • Normal internet access", greenColor),
-                    Pair("🟡 Smart Shield • Cut on close, resume on open", yellowColor),
-                    Pair("🔴 Total Blackout • 100% offline & zero ads", redColor)
+                    Pair("🟢 Allowed · Full access", greenColor),
+                    Pair("🟡 Smart Shield · Background cut", yellowColor),
+                    Pair("🔴 Blackout · Offline", redColor)
                 )
             ),
             WalkthroughSlide(
-                badge = "AUTOMATION",
+                badge = "TIMERS",
                 badgeColor = blueColor,
-                title = "Scheduled Firewall",
-                subtitle = "Automate your bedtime and deep work focus hours:",
+                title = "Auto Schedules",
+                subtitle = "Set focus & sleep rules:",
                 iconVector = Icons.Default.Schedule,
                 bullets = listOf(
-                    Pair("🌙 Bedtime Shield • Auto-mute social apps at night", yellowColor),
-                    Pair("📚 Work Focus • Stop distractions during work hours", blueColor)
+                    Pair("🌙 Bedtime auto-blackout", yellowColor),
+                    Pair("📚 Work focus timers", blueColor)
                 )
             ),
             WalkthroughSlide(
-                badge = "PRIVACY RADAR",
+                badge = "PRIVACY",
                 badgeColor = blueColor,
-                title = "Leak Radar & Security",
-                subtitle = "Stop silent background trackers and protect your device:",
+                title = "Radar & Lock",
+                subtitle = "Spot leaks & protect settings:",
                 iconVector = Icons.Default.Security,
                 bullets = listOf(
-                    Pair("🚨 Instant alert on background tracker attempts", redColor),
-                    Pair("🔐 Biometric Fingerprint & device PIN lock", greenColor)
+                    Pair("🚨 Background activity alerts", redColor),
+                    Pair("🔐 Biometric & PIN lock", greenColor)
                 )
             )
         )
@@ -1508,7 +1508,7 @@ fun CompactSetupScreen(
             )
             Spacer(Modifier.height(4.dp))
             Text(
-                "Grant permissions to enable background network firewall",
+                "Grant permissions to start",
                 color = Dim,
                 fontSize = 12.sp,
                 textAlign = TextAlign.Center
@@ -1719,7 +1719,7 @@ fun HomeContent(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Icon(Icons.Default.Warning, null, tint = Red, modifier = Modifier.size(16.dp))
-                    Text("Shizuku not running — Start via Wireless Debugging", color = OnBg, fontSize = 12.sp, modifier = Modifier.weight(1f))
+                    Text("Shizuku stopped · Start via Wireless Debugging", color = OnBg, fontSize = 12.sp, modifier = Modifier.weight(1f))
                     TextButton(onClick = onShizukuRetry, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) {
                         Text("RETRY", color = Red, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                     }
@@ -1738,7 +1738,7 @@ fun HomeContent(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Icon(Icons.Default.PauseCircle, null, tint = Yellow, modifier = Modifier.size(16.dp))
-                    Text("Firewall paused — Toggle the switch above to activate", color = OnBg, fontSize = 12.sp, modifier = Modifier.weight(1f))
+                    Text("Firewall paused · Tap switch to resume", color = OnBg, fontSize = 12.sp, modifier = Modifier.weight(1f))
                 }
             }
         }
@@ -1940,11 +1940,12 @@ fun ModernToastPill(
     message: String,
     modifier: Modifier = Modifier
 ) {
+    val isDark = LocalThemeColors.current.isDark
     Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = Color(0xF2121720),
-        border = BorderStroke(0.8.dp, Green.copy(alpha = 0.45f)),
-        shadowElevation = 3.dp,
+        shape = RoundedCornerShape(16.dp),
+        color = if (isDark) Color(0xF218221C) else Color(0xF2101713),
+        border = BorderStroke(1.dp, Green.copy(alpha = 0.5f)),
+        shadowElevation = 4.dp,
         modifier = modifier
     ) {
         Row(
@@ -2333,7 +2334,7 @@ fun AppPolicyBottomSheet(
                         )
                         Spacer(Modifier.height(4.dp))
                         Text(
-                            text = if (todayUsedBytes >= dailyQuota) "🚨 Limit hit! App auto-blocked until midnight." else "Auto-blocks app when daily limit is reached",
+                            text = if (todayUsedBytes >= dailyQuota) "Limit hit · Blocked until midnight" else "Auto-blocks at daily limit",
                             color = if (todayUsedBytes >= dailyQuota) Red else Dim,
                             fontSize = 10.sp
                         )
@@ -2694,13 +2695,12 @@ fun SchedulesScreen(apps: List<AppInfo>) {
                         Icon(Icons.Default.Schedule, null, tint = Green, modifier = Modifier.size(24.dp))
                     }
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("Automated Firewall Timers", color = OnBg, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                        Spacer(Modifier.height(3.dp))
+                        Text("Firewall Timers", color = OnBg, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                        Spacer(Modifier.height(2.dp))
                         Text(
-                            "Auto-isolate apps at bedtime or work hours. Zero battery drain.",
+                            "Auto-isolate apps on a schedule",
                             color = Dim,
-                            fontSize = 11.sp,
-                            lineHeight = 15.sp
+                            fontSize = 11.5.sp
                         )
                     }
                 }
@@ -2795,9 +2795,9 @@ fun SchedulesScreen(apps: List<AppInfo>) {
                         ) {
                             Icon(Icons.Default.Schedule, null, tint = Green, modifier = Modifier.size(26.dp))
                         }
-                        Text("No Active Schedules", color = OnBg, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                        Text("No Timers Yet", color = OnBg, fontSize = 16.sp, fontWeight = FontWeight.Bold)
                         Text(
-                            "All pre-made templates removed. Create your own custom firewall timer with exact hours.",
+                            "Create a timer to auto-block apps.",
                             color = Dim,
                             fontSize = 12.sp,
                             textAlign = androidx.compose.ui.text.style.TextAlign.Center,
@@ -4006,7 +4006,7 @@ fun AnalyticsScreen(apps: List<AppInfo>) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text("Usage Access Required", color = OnBg, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                                 Spacer(Modifier.height(2.dp))
-                                Text("Grant permission to calculate live per-app network traffic & bandwidth stats.", color = Dim, fontSize = 11.sp, lineHeight = 15.sp)
+                                Text("Grant Usage Access for live stats.", color = Dim, fontSize = 11.5.sp)
                             }
                             Button(
                                 onClick = {
@@ -4700,9 +4700,9 @@ fun SettingsScreen(
 
                     Text(
                         text = if (shizukuOk)
-                            "System-level network policy controls active via ADB shell (UID 2000). Full firewall operational without root."
+                            "Rootless ADB shell ready (UID 2000)"
                         else
-                            "Shizuku service is not running. Start Shizuku via Wireless Debugging to execute firewall rules.",
+                            "Start Shizuku via Wireless Debugging",
                         color = Dim,
                         fontSize = 12.sp,
                         lineHeight = 17.sp
@@ -4973,9 +4973,10 @@ fun SettingsScreen(
                                     Spacer(Modifier.width(8.dp))
                                     Text("Awesome, Got It", color = OnGreen, fontSize = 14.sp, fontWeight = FontWeight.Bold)
                                 } else if (isAvail) {
-                                    Icon(Icons.Default.Security, null, tint = Color.Black, modifier = Modifier.size(18.dp))
+                                    val onYellow = if (LocalThemeColors.current.isDark) Color(0xFF261800) else Color.White
+                                    Icon(Icons.Default.Security, null, tint = onYellow, modifier = Modifier.size(18.dp))
                                     Spacer(Modifier.width(8.dp))
-                                    Text("Authorize NetCordon", color = Color.Black, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                                    Text("Authorize NetCordon", color = onYellow, fontSize = 14.sp, fontWeight = FontWeight.Bold)
                                 } else {
                                     Icon(Icons.AutoMirrored.Filled.Launch, null, tint = OnGreen, modifier = Modifier.size(18.dp))
                                     Spacer(Modifier.width(8.dp))
@@ -5005,19 +5006,24 @@ fun SettingsScreen(
             SettingsCard {
                 PrefRow(
                     label = "Start on Boot",
-                    sublabel = "Automatically start after device reboot",
+                    sublabel = "Auto-start after reboot",
+                    icon = Icons.Default.PowerSettingsNew,
+                    iconTint = Blue,
                     trailing = { NetCordonSwitch(checked = bootStart, onCheckedChange = onBoot) }
                 )
                 HorizontalDivider(color = Div)
 
                 listOf(
-                    Triple("Usage Access",          usageOk,   onGrantUsage),
-                    Triple("Post Notifications",    notifOk,   onGrantNotif),
-                    Triple("Battery Optimization",  batteryOk, onGrantBattery)
-                ).forEachIndexed { i, (label, granted, onGrant) ->
+                    Triple("Usage Access",         Icons.Default.DataUsage,           Pair(usageOk, onGrantUsage)),
+                    Triple("Notifications",        Icons.Default.Notifications,       Pair(notifOk, onGrantNotif)),
+                    Triple("Battery Unrestricted", Icons.Default.BatteryChargingFull, Pair(batteryOk, onGrantBattery))
+                ).forEachIndexed { i, (label, iconVec, statePair) ->
+                    val (granted, onGrant) = statePair
                     PrefRow(
                         label = label,
-                        sublabel = if (granted) "✓ Granted" else "Not granted",
+                        sublabel = if (granted) "Granted" else "Tap to grant",
+                        icon = iconVec,
+                        iconTint = if (granted) Green else Yellow,
                         trailing = {
                             if (granted)
                                 Icon(Icons.Default.CheckCircle, null, tint = Green, modifier = Modifier.size(20.dp))
@@ -5025,7 +5031,7 @@ fun SettingsScreen(
                                 OutlinedButton(
                                     onClick = onGrant,
                                     shape = RoundedCornerShape(20.dp),
-                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = Dim),
+                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = OnBg),
                                     border = BorderStroke(1.2.dp, CardBorder),
                                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
                                     modifier = Modifier.height(30.dp)
@@ -5037,40 +5043,48 @@ fun SettingsScreen(
             }
         }
 
-        // ── 2. Firewall Rules & Privacy ──
-        item { SecHeader("Firewall Rules & Leak Protection") }
+        // ── 2. Protection ──
+        item { SecHeader("Protection") }
         item {
             SettingsCard {
                 PrefRow(
-                    label = "Background Data Leak Alerts",
-                    sublabel = "Heads-up notification with quick Total Blackout when closed apps attempt data connections",
+                    label = "Leak Alerts",
+                    sublabel = "Warn on background activity",
+                    icon = Icons.Default.Warning,
+                    iconTint = Red,
                     trailing = { NetCordonSwitch(checked = leakAlertsEnabled, onCheckedChange = onLeakAlertsChange) }
                 )
                 HorizontalDivider(color = Div)
                 PrefRow(
-                    label = "Block When Screen is Off",
-                    sublabel = "Auto-cut background traffic & mute notifications when device is locked",
+                    label = "Screen-Off Shield",
+                    sublabel = "Strict lock while screen off",
+                    icon = Icons.Default.Lock,
+                    iconTint = Yellow,
                     trailing = { NetCordonSwitch(checked = screenOffShield, onCheckedChange = onScreenOffShield) }
                 )
                 HorizontalDivider(color = Div)
                 PrefRow(
-                    label = "Block App Notifications",
-                    sublabel = "Auto-silence popups, alerts & vibrations when app is restricted",
+                    label = "Mute Notifications",
+                    sublabel = "Silence blocked apps",
+                    icon = Icons.Default.NotificationsOff,
+                    iconTint = Blue,
                     trailing = { NetCordonSwitch(checked = blockNotifs, onCheckedChange = onBlockNotifs) }
                 )
             }
         }
 
-        // ── 3. Interactive Tools & Security ──
-        item { SecHeader("Tools & App Security") }
+        // ── 3. Tools & Security ──
+        item { SecHeader("Tools & Security") }
         item {
             SettingsCard {
                 PrefRow(
-                    label = "Floating Speedometer Widget",
+                    label = "Speedometer Overlay",
                     sublabel = if (floatingOn && !overlayGranted)
-                        "Overlay permission required — grant Display over other apps"
+                        "Overlay permission needed"
                     else
-                        "Draggable overlay with live Download / Upload speed & active leaker app badge",
+                        "Live speed bubble",
+                    icon = Icons.Default.Speed,
+                    iconTint = Green,
                     trailing = {
                         NetCordonSwitch(
                             checked = floatingOn,
@@ -5115,15 +5129,17 @@ fun SettingsScreen(
                 )
                 HorizontalDivider(color = Div)
                 PrefRow(
-                    label = "Biometric & PIN Lock",
-                    sublabel = "Require Fingerprint, Face, or PIN to access NetCordon (auto-locks on screen off)",
+                    label = "App Lock",
+                    sublabel = "Biometric / PIN · Auto-lock",
+                    icon = Icons.Default.Fingerprint,
+                    iconTint = Blue,
                     trailing = { NetCordonSwitch(checked = appLockEnabled, onCheckedChange = onAppLockChange) }
                 )
             }
         }
 
-        // ── 4. Backup & Profile Management ──
-        item { SecHeader("Profiles & Backup") }
+        // ── 4. Backup ──
+        item { SecHeader("Backup") }
         item {
             var showImportConfirmDialog by remember { mutableStateOf(false) }
             var importSummary by remember { mutableStateOf<ProfileImportSummary?>(null) }
@@ -5176,8 +5192,10 @@ fun SettingsScreen(
 
             SettingsCard {
                 PrefRow(
-                    label = "Export to .JSON File",
-                    sublabel = "Save complete firewall rules, schedules & quotas to a .json file",
+                    label = "Export Profile",
+                    sublabel = "Save rules as .json",
+                    icon = Icons.Default.Upload,
+                    iconTint = Green,
                     onClick = {
                         try {
                             exportFileLauncher.launch("NetCordon_Backup_${System.currentTimeMillis()}.json")
@@ -5187,15 +5205,17 @@ fun SettingsScreen(
                         }
                     },
                     trailing = {
-                        Icon(Icons.Default.Upload, null, tint = Green, modifier = Modifier.size(20.dp))
+                        Icon(Icons.Default.ChevronRight, null, tint = Dim, modifier = Modifier.size(18.dp))
                     }
                 )
 
                 HorizontalDivider(color = Div)
 
                 PrefRow(
-                    label = "Import from .JSON File",
-                    sublabel = "Restore isolation policies, schedules & settings from a .json file",
+                    label = "Import Profile",
+                    sublabel = "Restore from .json",
+                    icon = Icons.Default.Download,
+                    iconTint = Green,
                     onClick = {
                         try {
                             importFileLauncher.launch(arrayOf("application/json", "text/*", "*/*"))
@@ -5205,7 +5225,7 @@ fun SettingsScreen(
                         }
                     },
                     trailing = {
-                        Icon(Icons.Default.Download, null, tint = Green, modifier = Modifier.size(20.dp))
+                        Icon(Icons.Default.ChevronRight, null, tint = Dim, modifier = Modifier.size(18.dp))
                     }
                 )
             }
@@ -5306,7 +5326,7 @@ fun SettingsScreen(
                                 ) {
                                     Icon(Icons.Default.Warning, null, tint = Yellow, modifier = Modifier.size(16.dp))
                                     Text(
-                                        text = "Applying will overwrite current active rules with this backup profile.",
+                                        text = "Replaces current rules",
                                         color = OnBg.copy(alpha = 0.85f),
                                         fontSize = 10.sp,
                                         lineHeight = 14.sp
@@ -5447,7 +5467,9 @@ fun SettingsScreen(
             SettingsCard {
                 PrefRow(
                     label = "Dark Mode",
-                    sublabel = if (isDarkMode) "AMOLED dark theme enabled" else "Material light theme enabled",
+                    sublabel = if (isDarkMode) "AMOLED dark" else "Light theme",
+                    icon = if (isDarkMode) Icons.Default.DarkMode else Icons.Default.LightMode,
+                    iconTint = if (isDarkMode) Blue else Yellow,
                     trailing = {
                         NetCordonSwitch(checked = isDarkMode, onCheckedChange = onDarkModeChange)
                     }
@@ -5457,8 +5479,8 @@ fun SettingsScreen(
 
         item { Spacer(Modifier.height(10.dp)) }
 
-        // ── 6. App Updates & About ──
-        item { SecHeader("App Updates & About") }
+        // ── 6. About ──
+        item { SecHeader("About") }
         item {
             var isCheckingUpdate by remember { mutableStateOf(false) }
             var updateResult by remember { mutableStateOf<UpdateCheckResult?>(null) }
@@ -5492,7 +5514,9 @@ fun SettingsScreen(
             SettingsCard {
                 PrefRow(
                     label = "Check for Updates",
-                    sublabel = "Current: v$currentAppVersion · Detect & install latest release",
+                    sublabel = "v$currentAppVersion",
+                    icon = Icons.Default.SystemUpdate,
+                    iconTint = Green,
                     onClick = runUpdateCheck,
                     trailing = {
                         if (isCheckingUpdate) {
@@ -5518,16 +5542,20 @@ fun SettingsScreen(
                 HorizontalDivider(color = Div)
                 PrefRow(
                     label = "Report a Bug",
-                    sublabel = "Open a pre-filled issue on GitHub with device info",
+                    sublabel = "GitHub issue",
+                    icon = Icons.Default.BugReport,
+                    iconTint = Red,
                     onClick = { showBugReportDialog = true },
                     trailing = {
-                        Icon(Icons.Default.BugReport, null, tint = Red, modifier = Modifier.size(18.dp))
+                        Icon(Icons.Default.ChevronRight, null, tint = Dim, modifier = Modifier.size(18.dp))
                     }
                 )
                 HorizontalDivider(color = Div)
                 PrefRow(
                     label = "Share App",
-                    sublabel = "Share NetCordon with friends (free & open-source)",
+                    sublabel = "Free & open-source",
+                    icon = Icons.Default.Share,
+                    iconTint = Blue,
                     onClick = {
                         try {
                             val shareText = "🛡️ NetCordon — Free, open-source, rootless Android Firewall powered by Shizuku (Zero Root, Zero VPN, Zero Ads).\n\nhttps://github.com/sachinmandawi/NetCordon"
@@ -5542,13 +5570,15 @@ fun SettingsScreen(
                         }
                     },
                     trailing = {
-                        Icon(Icons.Default.Share, null, tint = Green, modifier = Modifier.size(18.dp))
+                        Icon(Icons.Default.ChevronRight, null, tint = Dim, modifier = Modifier.size(18.dp))
                     }
                 )
                 HorizontalDivider(color = Div)
                 PrefRow(
-                    label = "GitHub Repository",
-                    sublabel = "github.com/sachinmandawi/NetCordon",
+                    label = "GitHub",
+                    sublabel = "sachinmandawi/NetCordon",
+                    icon = Icons.Default.Code,
+                    iconTint = Green,
                     onClick = {
                         try {
                             val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/sachinmandawi/NetCordon"))
@@ -5558,7 +5588,7 @@ fun SettingsScreen(
                         }
                     },
                     trailing = {
-                        Icon(Icons.Default.Language, null, tint = Green, modifier = Modifier.size(18.dp))
+                        Icon(Icons.Default.ChevronRight, null, tint = Dim, modifier = Modifier.size(18.dp))
                     }
                 )
             }
@@ -5577,7 +5607,7 @@ fun SettingsScreen(
                     text = {
                         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             Text(
-                                text = "Opens a pre-filled GitHub Issue so you can submit in one tap (no token stored in app).",
+                                text = "Pre-fills a GitHub issue. No token in app.",
                                 color = Dim,
                                 fontSize = 11.5.sp,
                                 lineHeight = 16.sp
@@ -5721,7 +5751,7 @@ fun SettingsScreen(
                                 )
                             } else {
                                 Text(
-                                    text = "⚡ Direct update will install over the existing app without uninstalling or losing your firewall settings.",
+                                    text = "Installs in-place · Settings stay safe",
                                     color = Dim,
                                     fontSize = 11.sp,
                                     lineHeight = 15.sp
@@ -5827,18 +5857,37 @@ fun SecHeader(label: String) {
 
 /* ─── Settings Preference Row ─── */
 @Composable
-fun PrefRow(label: String, sublabel: String? = null, onClick: (() -> Unit)? = null, trailing: (@Composable () -> Unit)? = null) {
+fun PrefRow(
+    label: String,
+    sublabel: String? = null,
+    icon: androidx.compose.ui.graphics.vector.ImageVector? = null,
+    iconTint: Color = Green,
+    onClick: (() -> Unit)? = null,
+    trailing: (@Composable () -> Unit)? = null
+) {
     Row(
         modifier = Modifier.fillMaxWidth()
             .then(if (onClick != null) Modifier.clickable { onClick() } else Modifier)
-            .padding(horizontal = 16.dp, vertical = 14.dp),
+            .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(16.dp)
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        if (icon != null) {
+            Box(
+                modifier = Modifier
+                    .size(34.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(iconTint.copy(alpha = 0.13f))
+                    .border(1.dp, iconTint.copy(alpha = 0.25f), RoundedCornerShape(10.dp)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(icon, null, tint = iconTint, modifier = Modifier.size(18.dp))
+            }
+        }
         Column(modifier = Modifier.weight(1f)) {
-            Text(label, color = OnBg, fontSize = 15.sp, lineHeight = 20.sp, fontWeight = FontWeight.Medium)
+            Text(label, color = OnBg, fontSize = 14.5.sp, lineHeight = 19.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (sublabel != null)
-                Text(sublabel, color = Dim, fontSize = 12.sp, lineHeight = 17.sp, modifier = Modifier.padding(top = 2.dp))
+                Text(sublabel, color = Dim, fontSize = 11.5.sp, lineHeight = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 1.dp))
         }
         trailing?.invoke()
     }
