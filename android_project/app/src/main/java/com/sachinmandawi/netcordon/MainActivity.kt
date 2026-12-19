@@ -4,7 +4,6 @@ import android.app.Activity
 import android.app.AppOpsManager
 import android.content.Context
 import android.content.ContextWrapper
-import android.content.ClipboardManager
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -481,7 +480,7 @@ class MainActivity : FragmentActivity() {
 
     override fun onStop() {
         super.onStop()
-        if (!isChangingConfigurations && PrefsManager.isAppLockEnabled(this) && PrefsManager.isLockOnScreenOff(this)) {
+        if (!isChangingConfigurations && PrefsManager.isAppLockEnabled(this)) {
             val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
             if (pm?.isInteractive == false) {
                 isUnlocked.value = false
@@ -690,15 +689,12 @@ fun NetCordonApp(
     }
 
     /* ── Settings (loaded from persistent PrefsManager) ── */
-    var privilege        by remember { mutableStateOf(PrefsManager.getPrivilege(ctx)) }
     var bootStart        by remember { mutableStateOf(PrefsManager.isStartOnBoot(ctx)) }
     var serviceOn        by remember { mutableStateOf(PrefsManager.isServiceEnabled(ctx)) }
     var showPkg          by remember { mutableStateOf(PrefsManager.isShowPkg(ctx)) }
-    var minNotif         by remember { mutableStateOf(PrefsManager.isMinNotif(ctx)) }
     var blockNotifs      by remember { mutableStateOf(PrefsManager.isBlockNotifications(ctx)) }
     var screenOffShield  by remember { mutableStateOf(PrefsManager.isScreenOffShield(ctx)) }
     var appLockEnabled   by remember { mutableStateOf(PrefsManager.isAppLockEnabled(ctx)) }
-    var lockOnScreenOff  by remember { mutableStateOf(PrefsManager.isLockOnScreenOff(ctx)) }
     var leakAlertsEnabled by remember { mutableStateOf(PrefsManager.isLeakAlertsEnabled(ctx)) }
 
     /* ── Service sync helper ── */
@@ -950,37 +946,10 @@ fun NetCordonApp(
                 "logs"     -> LogsScreen(logs)
                 "settings" -> SettingsScreen(
                     isDarkMode = isDarkMode, onDarkModeChange = onDarkModeChange,
-                    privilege = privilege, bootStart = bootStart, serviceOn = serviceOn,
-                    showPkg = showPkg, minNotif = minNotif, blockNotifs = blockNotifs, screenOffShield = screenOffShield,
-                    appLockEnabled = appLockEnabled, lockOnScreenOff = lockOnScreenOff,
+                    bootStart = bootStart, blockNotifs = blockNotifs, screenOffShield = screenOffShield,
+                    appLockEnabled = appLockEnabled, serviceOn = serviceOn,
                     shizukuOk = shizukuOk, usageOk = usageOk, notifOk = notifOk, batteryOk = batteryOk,
-                    onPrivilege = { privilege = it; PrefsManager.setPrivilege(ctx, it) },
-                    onBoot      = { bootStart = it; PrefsManager.setStartOnBoot(ctx, it) },
-                    onService   = { v ->
-                        serviceOn = v
-                        PrefsManager.setServiceEnabled(ctx, v)
-                        try {
-                            val intent = Intent(ctx, AppShieldService::class.java).apply {
-                                action = if (v) AppShieldService.ACTION_START else AppShieldService.ACTION_STOP
-                                if (v) {
-                                    val shielded = apps.filter { it.isShielded }
-                                    putStringArrayListExtra(AppShieldService.EXTRA_PACKAGES, ArrayList(shielded.map { it.packageName }))
-                                    putIntegerArrayListExtra(AppShieldService.EXTRA_UIDS, ArrayList(shielded.map { it.uid }))
-                                }
-                            }
-                            if (v) {
-                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) ctx.startForegroundService(intent)
-                                else ctx.startService(intent)
-                            } else {
-                                ctx.startService(intent)
-                            }
-                        } catch (e: Exception) {
-                            e.printStackTrace()
-                        }
-                        pushLog("${timestamp()}  I  Service: AppShieldService ${if (v) "started" else "stopped"}")
-                    },
-                    onPkg     = { showPkg = it; PrefsManager.setShowPkg(ctx, it) },
-                    onNotif   = { minNotif = it; PrefsManager.setMinNotif(ctx, it); syncService(apps) },
+                    onBoot = { bootStart = it; PrefsManager.setStartOnBoot(ctx, it) },
                     onBlockNotifs = { v ->
                         blockNotifs = v
                         PrefsManager.setBlockNotifications(ctx, v)
@@ -1012,10 +981,6 @@ fun NetCordonApp(
                             PrefsManager.setAppLockEnabled(ctx, enabled)
                         }
                     },
-                    onLockOnScreenOffChange = { v ->
-                        lockOnScreenOff = v
-                        PrefsManager.setLockOnScreenOff(ctx, v)
-                    },
                     leakAlertsEnabled = leakAlertsEnabled,
                     onLeakAlertsChange = { v ->
                         leakAlertsEnabled = v
@@ -1026,7 +991,6 @@ fun NetCordonApp(
                     onGrantNotif   = { if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) notifLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS) else notifOk = true },
                     onGrantBattery = triggerBatteryGrant,
                     onGrantShizuku = { Shizuku.requestPermission(1001) },
-                    onReplayWalkthrough = { showWalkthrough = true },
                     onProfileRestored = {
                         coroutineScope.launch(Dispatchers.IO) {
                             val reloaded = fetchInstalledApps(ctx)
@@ -1036,7 +1000,6 @@ fun NetCordonApp(
                                 screenOffShield = PrefsManager.isScreenOffShield(ctx)
                                 blockNotifs = PrefsManager.isBlockNotifications(ctx)
                                 leakAlertsEnabled = PrefsManager.isLeakAlertsEnabled(ctx)
-                                minNotif = PrefsManager.isMinNotif(ctx)
                                 bootStart = PrefsManager.isStartOnBoot(ctx)
                                 showPkg = PrefsManager.isShowPkg(ctx)
                             }
@@ -4620,20 +4583,19 @@ fun LogsScreen(logs: List<String>) {
 fun SettingsScreen(
     isDarkMode: Boolean,
     onDarkModeChange: (Boolean) -> Unit,
-    privilege: String, bootStart: Boolean, serviceOn: Boolean,
-    showPkg: Boolean, minNotif: Boolean, blockNotifs: Boolean, screenOffShield: Boolean,
-    appLockEnabled: Boolean, lockOnScreenOff: Boolean,
+    bootStart: Boolean,
+    blockNotifs: Boolean,
+    screenOffShield: Boolean,
+    appLockEnabled: Boolean,
+    serviceOn: Boolean,
     shizukuOk: Boolean, usageOk: Boolean, notifOk: Boolean, batteryOk: Boolean,
-    onPrivilege: (String) -> Unit, onBoot: (Boolean) -> Unit, onService: (Boolean) -> Unit,
-    onPkg: (Boolean) -> Unit, onNotif: (Boolean) -> Unit,
+    onBoot: (Boolean) -> Unit,
     onBlockNotifs: (Boolean) -> Unit,
     onScreenOffShield: (Boolean) -> Unit,
     onAppLockChange: (Boolean) -> Unit,
-    onLockOnScreenOffChange: (Boolean) -> Unit,
     leakAlertsEnabled: Boolean,
     onLeakAlertsChange: (Boolean) -> Unit,
     onGrantUsage: () -> Unit, onGrantNotif: () -> Unit, onGrantBattery: () -> Unit, onGrantShizuku: () -> Unit,
-    onReplayWalkthrough: () -> Unit,
     onProfileRestored: () -> Unit = {},
     onShowToast: (String) -> Unit = {}
 ) {
@@ -5038,15 +5000,9 @@ fun SettingsScreen(
 
         item { Spacer(Modifier.height(10.dp)) }
 
-        // Background Service & System Permissions Card
+        // Boot & System Permissions Card
         item {
             SettingsCard {
-                PrefRow(
-                    label = "Background Firewall Service",
-                    sublabel = "Master on/off switch for network protection",
-                    trailing = { NetCordonSwitch(checked = serviceOn, onCheckedChange = onService) }
-                )
-                HorizontalDivider(color = Div)
                 PrefRow(
                     label = "Start on Boot",
                     sublabel = "Automatically start after device reboot",
@@ -5101,12 +5057,6 @@ fun SettingsScreen(
                     label = "Block App Notifications",
                     sublabel = "Auto-silence popups, alerts & vibrations when app is restricted",
                     trailing = { NetCordonSwitch(checked = blockNotifs, onCheckedChange = onBlockNotifs) }
-                )
-                HorizontalDivider(color = Div)
-                PrefRow(
-                    label = "Minimal Notification",
-                    sublabel = "Show a compact status bar icon only",
-                    trailing = { NetCordonSwitch(checked = minNotif, onCheckedChange = onNotif) }
                 )
             }
         }
@@ -5166,25 +5116,8 @@ fun SettingsScreen(
                 HorizontalDivider(color = Div)
                 PrefRow(
                     label = "Biometric & PIN Lock",
-                    sublabel = "Require Fingerprint, Face, or PIN to access NetCordon",
+                    sublabel = "Require Fingerprint, Face, or PIN to access NetCordon (auto-locks on screen off)",
                     trailing = { NetCordonSwitch(checked = appLockEnabled, onCheckedChange = onAppLockChange) }
-                )
-                HorizontalDivider(color = Div)
-                PrefRow(
-                    label = "Lock on Screen Off",
-                    sublabel = if (appLockEnabled)
-                        "Re-lock NetCordon automatically when screen turns off"
-                    else
-                        "Enable Biometric & PIN Lock first",
-                    trailing = {
-                        NetCordonSwitch(
-                            checked = lockOnScreenOff && appLockEnabled,
-                            onCheckedChange = {
-                                if (appLockEnabled) onLockOnScreenOffChange(it)
-                                else onShowToast("Enable Biometric & PIN Lock first")
-                            }
-                        )
-                    }
                 )
             }
         }
@@ -5193,8 +5126,6 @@ fun SettingsScreen(
         item { SecHeader("Profiles & Backup") }
         item {
             var showImportConfirmDialog by remember { mutableStateOf(false) }
-            var showPasteJsonDialog by remember { mutableStateOf(false) }
-            var rawJsonInput by remember { mutableStateOf("") }
             var importSummary by remember { mutableStateOf<ProfileImportSummary?>(null) }
             var pendingJsonContent by remember { mutableStateOf("") }
             var backupDialogMessage by remember { mutableStateOf("") }
@@ -5243,22 +5174,6 @@ fun SettingsScreen(
                 }
             }
 
-            val studioFileLauncher = rememberLauncherForActivityResult(
-                contract = ActivityResultContracts.OpenDocument()
-            ) { uri ->
-                if (uri != null) {
-                    try {
-                        val inputStream = ctx.contentResolver.openInputStream(uri)
-                        val content = inputStream?.bufferedReader()?.use { it.readText() } ?: ""
-                        if (content.isNotEmpty()) {
-                            rawJsonInput = content
-                        }
-                    } catch (e: Exception) {
-                        e.printStackTrace()
-                    }
-                }
-            }
-
             SettingsCard {
                 PrefRow(
                     label = "Export to .JSON File",
@@ -5291,43 +5206,6 @@ fun SettingsScreen(
                     },
                     trailing = {
                         Icon(Icons.Default.Download, null, tint = Green, modifier = Modifier.size(20.dp))
-                    }
-                )
-
-                HorizontalDivider(color = Div)
-
-                PrefRow(
-                    label = "Paste / Edit JSON Code",
-                    sublabel = "Blank text box to paste, inspect and import profile JSON",
-                    onClick = {
-                        showPasteJsonDialog = true
-                    },
-                    trailing = {
-                        Icon(Icons.Default.ContentPaste, null, tint = Green, modifier = Modifier.size(20.dp))
-                    }
-                )
-
-                HorizontalDivider(color = Div)
-
-                PrefRow(
-                    label = "Share JSON Profile",
-                    sublabel = "Send profile text directly to WhatsApp, Telegram, Drive or Email",
-                    onClick = {
-                        try {
-                            val json = PrefsManager.exportProfileToJson(ctx)
-                            val sendIntent = Intent(Intent.ACTION_SEND).apply {
-                                type = "application/json"
-                                putExtra(Intent.EXTRA_SUBJECT, "NetCordon_Backup_${System.currentTimeMillis()}.json")
-                                putExtra(Intent.EXTRA_TEXT, json)
-                            }
-                            ctx.startActivity(Intent.createChooser(sendIntent, "Share NetCordon Profile"))
-                        } catch (e: Exception) {
-                            backupDialogMessage = "Share failed: ${e.localizedMessage}"
-                            showBackupDialog = true
-                        }
-                    },
-                    trailing = {
-                        Icon(Icons.Default.Share, null, tint = Green, modifier = Modifier.size(20.dp))
                     }
                 )
             }
@@ -5476,223 +5354,6 @@ fun SettingsScreen(
                 )
             }
 
-            if (showPasteJsonDialog) {
-                val inputSummary = remember(rawJsonInput) {
-                    if (rawJsonInput.isNotBlank()) PrefsManager.parseProfileSummary(rawJsonInput.trim()) else null
-                }
-                AlertDialog(
-                    onDismissRequest = { showPasteJsonDialog = false },
-                    containerColor = Surf,
-                    tonalElevation = 0.dp,
-                    shape = RoundedCornerShape(24.dp),
-                    title = {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Icon(Icons.Default.ContentPaste, null, tint = Green, modifier = Modifier.size(22.dp))
-                                Text(
-                                    "JSON Profile Studio",
-                                    color = OnBg,
-                                    fontSize = 17.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
-                            IconButton(onClick = { showPasteJsonDialog = false }) {
-                                Icon(Icons.Default.Close, null, tint = Dim, modifier = Modifier.size(18.dp))
-                            }
-                        }
-                    },
-                    text = {
-                        Column(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Button(
-                                        onClick = {
-                                            try {
-                                                val clipboard = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                                val clip = clipboard.primaryClip?.getItemAt(0)?.text?.toString() ?: ""
-                                                if (clip.isNotBlank()) {
-                                                    rawJsonInput = clip
-                                                }
-                                            } catch (e: Exception) {
-                                                e.printStackTrace()
-                                            }
-                                        },
-                                        colors = ButtonDefaults.buttonColors(containerColor = Surf2),
-                                        shape = RoundedCornerShape(8.dp),
-                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                                        modifier = Modifier.height(32.dp)
-                                    ) {
-                                        Icon(Icons.Default.ContentPaste, null, tint = Green, modifier = Modifier.size(14.dp))
-                                        Spacer(Modifier.width(6.dp))
-                                        Text("Paste Clipboard", color = OnBg, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-                                    }
-
-                                    Button(
-                                        onClick = {
-                                            try {
-                                                studioFileLauncher.launch(arrayOf("application/json", "text/*", "*/*"))
-                                            } catch (e: Exception) {
-                                                e.printStackTrace()
-                                            }
-                                        },
-                                        colors = ButtonDefaults.buttonColors(containerColor = Surf2),
-                                        shape = RoundedCornerShape(8.dp),
-                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                                        modifier = Modifier.height(32.dp)
-                                    ) {
-                                        Icon(Icons.Default.Download, null, tint = Green, modifier = Modifier.size(14.dp))
-                                        Spacer(Modifier.width(6.dp))
-                                        Text("Pick File", color = OnBg, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-                                    }
-                                }
-
-                                if (rawJsonInput.isNotEmpty()) {
-                                    TextButton(
-                                        onClick = { rawJsonInput = "" },
-                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                                        modifier = Modifier.height(30.dp)
-                                    ) {
-                                        Icon(Icons.Default.Delete, null, tint = Red, modifier = Modifier.size(14.dp))
-                                        Spacer(Modifier.width(4.dp))
-                                        Text("Clear", color = Red, fontSize = 11.sp)
-                                    }
-                                }
-                            }
-
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(200.dp)
-                                    .background(BG, RoundedCornerShape(12.dp))
-                                    .border(
-                                        BorderStroke(1.dp, if (inputSummary != null) Green.copy(alpha = 0.5f) else Div),
-                                        RoundedCornerShape(12.dp)
-                                    )
-                                    .padding(10.dp)
-                            ) {
-                                if (rawJsonInput.isEmpty()) {
-                                    Text(
-                                        "Paste your NetCordon JSON profile code here...\n\nExample:\n{\n  \"smartShieldPackages\": [\"com.whatsapp\"],\n  \"schedules\": [...]\n}",
-                                        color = Dim.copy(alpha = 0.5f),
-                                        fontSize = 11.sp,
-                                        lineHeight = 16.sp
-                                    )
-                                }
-                                BasicTextField(
-                                    value = rawJsonInput,
-                                    onValueChange = { rawJsonInput = it },
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .verticalScroll(rememberScrollState()),
-                                    textStyle = TextStyle(
-                                        color = OnBg,
-                                        fontSize = 11.sp,
-                                        fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
-                                        lineHeight = 16.sp
-                                    ),
-                                    cursorBrush = SolidColor(Green)
-                                )
-                            }
-
-                            if (rawJsonInput.isBlank()) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    Text("Waiting for JSON code...", color = Dim, fontSize = 11.sp)
-                                }
-                            } else if (inputSummary != null) {
-                                val s = inputSummary
-                                Surface(
-                                    color = Green.copy(alpha = 0.12f),
-                                    shape = RoundedCornerShape(8.dp),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Column(modifier = Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                            Icon(Icons.Default.CheckCircle, null, tint = Green, modifier = Modifier.size(14.dp))
-                                            Text("Valid NetCordon Profile", color = Green, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                                        }
-                                        Text(
-                                            "• Blackout: ${s.blackoutCount}  • Smart Shield: ${s.smartShieldCount}  • Timers: ${s.schedulesCount}  • Quotas: ${s.quotasCount}",
-                                            color = OnBg.copy(alpha = 0.85f),
-                                            fontSize = 10.sp
-                                        )
-                                    }
-                                }
-                            } else {
-                                Surface(
-                                    color = Red.copy(alpha = 0.12f),
-                                    shape = RoundedCornerShape(8.dp),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(8.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                    ) {
-                                        Icon(Icons.Default.Warning, null, tint = Red, modifier = Modifier.size(14.dp))
-                                        Text("Invalid JSON syntax or unsupported format", color = Red, fontSize = 11.sp)
-                                    }
-                                }
-                            }
-                        }
-                    },
-                    confirmButton = {
-                        Button(
-                            onClick = {
-                                val textToImport = rawJsonInput.trim()
-                                val success = PrefsManager.importProfileFromJson(ctx, textToImport)
-                                showPasteJsonDialog = false
-                                if (success) {
-                                    ScheduleReceiver.rescheduleAll(ctx)
-                                    floatingOn = PrefsManager.isFloatingSpeedometerEnabled(ctx)
-                                    if (floatingOn) FloatingSpeedometerService.start(ctx)
-                                    else FloatingSpeedometerService.stop(ctx)
-                                    onProfileRestored()
-                                    backupDialogMessage = "✅ Profile restored successfully from JSON Studio!"
-                                } else {
-                                    backupDialogMessage = "❌ Failed restoring profile. Check JSON validity."
-                                }
-                                showBackupDialog = true
-                            },
-                            enabled = (inputSummary != null),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = Green,
-                                disabledContainerColor = Surf2
-                            ),
-                            shape = RoundedCornerShape(10.dp)
-                        ) {
-                            Text(
-                                "Import & Apply",
-                                color = if (inputSummary != null) OnGreen else Dim,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 13.sp
-                            )
-                        }
-                    },
-                    dismissButton = {
-                        TextButton(onClick = { showPasteJsonDialog = false }) {
-                            Text("Cancel", color = Dim, fontSize = 13.sp)
-                        }
-                    }
-                )
-            }
-
             if (showBackupDialog) {
                 val isSuccess = backupDialogMessage.startsWith("✅") || backupDialogMessage.contains("successfully", ignoreCase = true)
                 AlertDialog(
@@ -5780,8 +5441,8 @@ fun SettingsScreen(
             }
         }
 
-        // ── 5. Appearance, Help & About ──
-        item { SecHeader("General & About") }
+        // ── 5. Appearance ──
+        item { SecHeader("Appearance") }
         item {
             SettingsCard {
                 PrefRow(
@@ -5789,21 +5450,6 @@ fun SettingsScreen(
                     sublabel = if (isDarkMode) "AMOLED dark theme enabled" else "Material light theme enabled",
                     trailing = {
                         NetCordonSwitch(checked = isDarkMode, onCheckedChange = onDarkModeChange)
-                    }
-                )
-                HorizontalDivider(color = Div)
-                PrefRow(
-                    label = "Show Package Names",
-                    sublabel = "Display package name below each app title",
-                    trailing = { NetCordonSwitch(checked = showPkg, onCheckedChange = onPkg) }
-                )
-                HorizontalDivider(color = Div)
-                PrefRow(
-                    label = "Replay App Walkthrough",
-                    sublabel = "Interactive feature tour & isolation guide",
-                    onClick = onReplayWalkthrough,
-                    trailing = {
-                        Icon(Icons.Default.ChevronRight, null, tint = Green, modifier = Modifier.size(18.dp))
                     }
                 )
             }
@@ -5867,30 +5513,6 @@ fun SettingsScreen(
                                 Text("Check", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                             }
                         }
-                    }
-                )
-                HorizontalDivider(color = Div)
-                PrefRow(
-                    label = "NetCordon v$currentAppVersion",
-                    sublabel = "Shizuku-powered user app firewall · Rootless Chain-3 architecture"
-                )
-                HorizontalDivider(color = Div)
-                PrefRow(
-                    label = "Developer Email",
-                    sublabel = "sachinmandawi@gmail.com · Tap to send feedback",
-                    onClick = {
-                        try {
-                            val intent = Intent(Intent.ACTION_SENDTO).apply {
-                                data = Uri.parse("mailto:sachinmandawi@gmail.com")
-                                putExtra(Intent.EXTRA_SUBJECT, "NetCordon Support / Feedback")
-                            }
-                            ctx.startActivity(intent)
-                        } catch (e: Exception) {
-                            e.printStackTrace()
-                        }
-                    },
-                    trailing = {
-                        Icon(Icons.Default.Email, null, tint = Green, modifier = Modifier.size(18.dp))
                     }
                 )
                 HorizontalDivider(color = Div)
