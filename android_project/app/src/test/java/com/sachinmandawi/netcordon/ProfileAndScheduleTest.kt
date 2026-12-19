@@ -398,4 +398,17 @@ class ProfileAndScheduleTest {
         assertTrue(url.contains("Steps%20here"))
         assertTrue(url.contains("Android%2015"))
     }
+
+    @Test
+    fun testParseLogEntryFormatsCleanly() {
+        val parsed = parseLogEntry("06:40:43.804  I  Service: NetCordon monitoring active")
+        assertEquals("06:40:43", parsed.timestamp)
+        assertEquals("I", parsed.level)
+        assertEquals("Service: NetCordon monitoring active", parsed.message)
+
+        val fallback = parseLogEntry("Custom event")
+        assertEquals("", fallback.timestamp)
+        assertEquals("I", fallback.level)
+        assertEquals("Custom event", fallback.message)
+    }
 }

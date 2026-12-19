@@ -455,9 +455,7 @@ class MainActivity : FragmentActivity() {
                                 )
                             } else {
                                 Box(
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .windowInsetsPadding(WindowInsets.systemBars)
+                                    modifier = Modifier.fillMaxSize()
                                 ) {
                                     NetCordonApp(
                                         isDarkMode = isDark,
@@ -818,7 +816,7 @@ fun NetCordonApp(
         /* ── Toolbar ── */
         when (screen) {
             "home" -> {
-                Column(modifier = Modifier.background(TBg)) {
+                Column(modifier = Modifier.background(TBg).statusBarsPadding()) {
                     Row(
                         modifier = Modifier.fillMaxWidth().height(60.dp).padding(end = 4.dp),
                         verticalAlignment = Alignment.CenterVertically
@@ -1143,10 +1141,30 @@ fun timestamp(): String {
     return java.text.SimpleDateFormat("HH:mm:ss.SSS", java.util.Locale.getDefault()).format(java.util.Date())
 }
 
+/* ─── Log Parser helper ─── */
+internal data class ParsedLogEntry(
+    val timestamp: String,
+    val level: String,
+    val message: String
+)
+
+internal fun parseLogEntry(raw: String): ParsedLogEntry {
+    val match = Regex("""^(\S+)\s+([VDIWE])\s{2}(.+)$""").find(raw.trim())
+    return if (match != null) {
+        ParsedLogEntry(
+            timestamp = match.groupValues[1].substringBefore("."),
+            level = match.groupValues[2],
+            message = match.groupValues[3].trim()
+        )
+    } else {
+        ParsedLogEntry(timestamp = "", level = "I", message = raw.trim())
+    }
+}
+
 /* ─── Sub-screen Toolbar ─── */
 @Composable
 fun SubToolbar(title: String, onBack: () -> Unit, trailing: (@Composable () -> Unit)? = null) {
-    Column(modifier = Modifier.background(TBg)) {
+    Column(modifier = Modifier.background(TBg).statusBarsPadding()) {
         Row(
             modifier = Modifier.fillMaxWidth().height(60.dp).padding(end = 4.dp),
             verticalAlignment = Alignment.CenterVertically
@@ -1244,6 +1262,8 @@ fun OnboardingWalkthroughScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(BG)
+            .statusBarsPadding()
+            .navigationBarsPadding()
             .padding(horizontal = 20.dp, vertical = 20.dp),
         verticalArrangement = Arrangement.SpaceBetween
     ) {
@@ -1483,6 +1503,8 @@ fun CompactSetupScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(BG)
+            .statusBarsPadding()
+            .navigationBarsPadding()
             .padding(horizontal = 20.dp, vertical = 20.dp),
         verticalArrangement = Arrangement.SpaceBetween
     ) {
@@ -1697,7 +1719,9 @@ fun HomeContent(
     onShizukuRetry: () -> Unit,
     onOpenPolicy: (AppInfo) -> Unit
 ) {
+    val ctx = LocalContext.current
     var filterMode by remember { mutableStateOf("all") } // all | blocked
+    val quotaBlockedSet = remember(apps) { PrefsManager.getBlackoutPackages(ctx) }
     val displayedApps = remember(apps, filterMode) {
         if (filterMode == "blocked") apps.filter { it.isShielded }
         else apps
@@ -1796,10 +1820,12 @@ fun HomeContent(
             AppRow(
                 app = app,
                 showPkg = showPkg,
+                isPermBlackout = quotaBlockedSet.contains(app.packageName),
                 onOpenPolicy = { onOpenPolicy(app) }
             )
             HorizontalDivider(color = Div, modifier = Modifier.padding(start = 76.dp, end = 14.dp))
         }
+        item { Spacer(Modifier.height(12.dp)) }
     }
 }
 
@@ -1808,6 +1834,7 @@ fun HomeContent(
 fun AppRow(
     app: AppInfo,
     showPkg: Boolean,
+    isPermBlackout: Boolean = false,
     onOpenPolicy: () -> Unit
 ) {
     Row(
@@ -1871,7 +1898,7 @@ fun AppRow(
                 }
                 val quota = app.dailyQuotaBytes
                 if (quota > 0L) {
-                    val isQuotaBlocked = app.isBlackout && !PrefsManager.getBlackoutPackages(LocalContext.current).contains(app.packageName)
+                    val isQuotaBlocked = app.isBlackout && !isPermBlackout
                     Spacer(Modifier.width(6.dp))
                     Surface(
                         shape = RoundedCornerShape(4.dp),
@@ -2007,8 +2034,9 @@ fun AppPolicyBottomSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp)
-                .padding(bottom = 32.dp)
+                .padding(bottom = 28.dp)
         ) {
             // App Header Row
             Row(
@@ -2109,7 +2137,7 @@ fun AppPolicyBottomSheet(
                 // Mode 2: Smart Shield
                 PolicyModeCard(
                     title = "Smart Shield",
-                    subtitle = "Cut on close • Resume when open",
+                    subtitle = "Cut on close · Auto-resume",
                     icon = Icons.Default.Shield,
                     accentColor = Yellow,
                     isSelected = currentMode == AppIsolationMode.SMART_SHIELD,
@@ -2125,7 +2153,7 @@ fun AppPolicyBottomSheet(
                 // Mode 3: Total Blackout
                 PolicyModeCard(
                     title = "Total Blackout",
-                    subtitle = "Block all internet • Zero ads",
+                    subtitle = "100% offline · Zero traffic",
                     icon = Icons.Default.Block,
                     accentColor = Red,
                     isSelected = currentMode == AppIsolationMode.TOTAL_BLACKOUT,
@@ -2308,7 +2336,7 @@ fun AppPolicyBottomSheet(
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             Icon(Icons.Default.DataUsage, null, tint = Green, modifier = Modifier.size(18.dp))
-                            Text("Daily Data Limit (Quota)", color = OnBg, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                            Text("Daily Data Limit", color = OnBg, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                         }
                         if (dailyQuota > 0L) {
                             Text(
@@ -2474,9 +2502,10 @@ fun PolicyModeCard(
                 Spacer(Modifier.height(2.dp))
                 Text(
                     text = subtitle,
-                    color = if (isSelected) accentColor.copy(alpha = 0.7f) else Dim,
+                    color = if (isSelected) accentColor.copy(alpha = 0.85f) else Dim,
                     fontSize = 12.sp,
-                    maxLines = 1
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
 
@@ -2544,6 +2573,8 @@ fun LockScreen(onUnlockTap: () -> Unit) {
         modifier = Modifier
             .fillMaxSize()
             .background(BG)
+            .statusBarsPadding()
+            .navigationBarsPadding()
             .padding(28.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
@@ -2606,11 +2637,12 @@ fun LockScreen(onUnlockTap: () -> Unit) {
 /* ─── Bottom Navigation Bar ─── */
 @Composable
 fun NetCordonBottomBar(selectedTab: String, onSelectTab: (String) -> Unit) {
-    Column {
+    Column(modifier = Modifier.background(TBg).navigationBarsPadding()) {
         HorizontalDivider(color = CardBorder)
         NavigationBar(
             containerColor = TBg,
             tonalElevation = 0.dp,
+            windowInsets = WindowInsets(0, 0, 0, 0),
             modifier = Modifier.height(66.dp)
         ) {
             listOf(
@@ -2707,61 +2739,62 @@ fun SchedulesScreen(apps: List<AppInfo>) {
             }
         }
 
-        // Add Custom Schedule Button
-        item {
-            Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = Surf,
-                border = BorderStroke(1.5.dp, Green.copy(alpha = 0.5f)),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable { showAddCustomDialog = true }
-            ) {
-                Row(
+        // Add button & section header only when timers exist (no triple CTA on empty state)
+        if (schedules.isNotEmpty()) {
+            item {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = Surf,
+                    border = BorderStroke(1.5.dp, Green.copy(alpha = 0.5f)),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 13.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        .clickable { showAddCustomDialog = true }
                 ) {
-                    Box(
+                    Row(
                         modifier = Modifier
-                            .size(34.dp)
-                            .clip(CircleShape)
-                            .background(Green.copy(alpha = 0.12f)),
-                        contentAlignment = Alignment.Center
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 13.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Icon(Icons.Default.Add, null, tint = Green, modifier = Modifier.size(18.dp))
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .background(Green.copy(alpha = 0.12f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(Icons.Default.Add, null, tint = Green, modifier = Modifier.size(18.dp))
+                        }
+                        Text("Add Schedule", color = Green, fontSize = 14.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                        Icon(Icons.Default.ChevronRight, null, tint = Green.copy(alpha = 0.6f), modifier = Modifier.size(18.dp))
                     }
-                    Text("Add Custom Schedule", color = Green, fontSize = 14.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                    Icon(Icons.Default.ChevronRight, null, tint = Green.copy(alpha = 0.6f), modifier = Modifier.size(18.dp))
                 }
             }
-        }
 
-        item {
-            Row(
-                modifier = Modifier.padding(horizontal = 2.dp, vertical = 2.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Text(
-                    "MY SCHEDULES",
-                    color = Dim,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = 1.sp,
-                    modifier = Modifier.weight(1f)
-                )
-                if (schedules.isNotEmpty()) {
+            item {
+                val enabledCount = schedules.count { it.isEnabled }
+                Row(
+                    modifier = Modifier.padding(horizontal = 2.dp, vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        "MY SCHEDULES",
+                        color = Dim,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 1.sp,
+                        modifier = Modifier.weight(1f)
+                    )
                     Surface(
                         shape = RoundedCornerShape(10.dp),
-                        color = Green.copy(alpha = 0.12f),
-                        border = BorderStroke(1.dp, Green.copy(alpha = 0.3f))
+                        color = (if (enabledCount > 0) Green else Dim).copy(alpha = 0.12f),
+                        border = BorderStroke(1.dp, (if (enabledCount > 0) Green else Dim).copy(alpha = 0.3f))
                     ) {
                         Text(
-                            "${schedules.size} active",
-                            color = Green,
+                            "$enabledCount active",
+                            color = if (enabledCount > 0) Green else Dim,
                             fontSize = 10.sp,
                             fontWeight = FontWeight.Bold,
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
@@ -2811,7 +2844,7 @@ fun SchedulesScreen(apps: List<AppInfo>) {
                         ) {
                             Icon(Icons.Default.Add, null, tint = OnGreen, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("Create Custom Schedule", color = OnGreen, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                            Text("Create Schedule", color = OnGreen, fontWeight = FontWeight.Bold, fontSize = 13.sp)
                         }
                     }
                 }
@@ -2913,7 +2946,7 @@ fun ScheduleCard(
         border = BorderStroke(1.2.dp, if (schedule.isEnabled) modeColor.copy(alpha = 0.5f) else CardBorder),
         modifier = Modifier.fillMaxWidth()
     ) {
-        Row(modifier = Modifier.fillMaxWidth()) {
+        Row(modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
             // Left accent bar
             Box(
                 modifier = Modifier
@@ -3410,7 +3443,7 @@ fun AddCustomScheduleDialog(
                 OutlinedTextField(
                     value = title,
                     onValueChange = { title = it },
-                    placeholder = { Text("Schedule Name (e.g. Gaming Mute)", color = Dim, fontSize = 12.sp) },
+                    placeholder = { Text("Timer name (e.g. Sleep Mode)", color = Dim, fontSize = 12.sp) },
                     singleLine = true,
                     shape = RoundedCornerShape(10.dp),
                     colors = OutlinedTextFieldDefaults.colors(
@@ -3429,7 +3462,7 @@ fun AddCustomScheduleDialog(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
-                    val presets = listOf("🎮 Gaming", "📚 Study", "🏃 Workout", "🌙 Night")
+                    val presets = listOf("Gaming", "Study", "Workout", "Night")
                     presets.forEach { suggestion ->
                         val isSelected = title == suggestion
                         Surface(
@@ -3459,7 +3492,7 @@ fun AddCustomScheduleDialog(
                     }
                 }
 
-                Text("TIME RANGE (12-HOUR FORMAT)", color = Dim, fontSize = 9.5.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.5.sp)
+                Text("TIME RANGE", color = Dim, fontSize = 9.5.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.5.sp)
 
                 // Unified 12-Hour Time Range Card with crisp 1dp border
                 Surface(
@@ -3754,7 +3787,10 @@ fun AddCustomScheduleDialog(
                             }
                     ) {
                         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                            Text("🔴 Blackout", color = if (isolationMode == AppIsolationMode.TOTAL_BLACKOUT) Red else OnBg, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                Icon(Icons.Default.Block, null, tint = if (isolationMode == AppIsolationMode.TOTAL_BLACKOUT) Red else Dim, modifier = Modifier.size(14.dp))
+                                Text("Blackout", color = if (isolationMode == AppIsolationMode.TOTAL_BLACKOUT) Red else OnBg, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            }
                         }
                     }
 
@@ -3771,7 +3807,10 @@ fun AddCustomScheduleDialog(
                             }
                     ) {
                         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                            Text("🟡 Smart Shield", color = if (isolationMode == AppIsolationMode.SMART_SHIELD) Yellow else OnBg, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                Icon(Icons.Default.Shield, null, tint = if (isolationMode == AppIsolationMode.SMART_SHIELD) Yellow else Dim, modifier = Modifier.size(14.dp))
+                                Text("Smart Shield", color = if (isolationMode == AppIsolationMode.SMART_SHIELD) Yellow else OnBg, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            }
                         }
                     }
                 }
@@ -3807,7 +3846,7 @@ fun AddCustomScheduleDialog(
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
-                                    Icons.Default.Android,
+                                    Icons.Default.Apps,
                                     null,
                                     tint = if (selectedPkgs.isNotEmpty()) Green else Dim,
                                     modifier = Modifier.size(17.dp)
@@ -4073,11 +4112,11 @@ fun AnalyticsScreen(apps: List<AppInfo>) {
                 }
             }
 
-            // 🚨 Leak Radar & Tracker Shield Card
+            // Leak Radar Card
             item {
-                val blockedAttemptsMap = remember { PrefsManager.getTodayBlockedAttempts(ctx) }
-                val totalAttempts = remember { PrefsManager.getTodayTotalBlockedAttempts(ctx) }
-                val isLeakAlertsOn = remember { PrefsManager.isLeakAlertsEnabled(ctx) }
+                val blockedAttemptsMap = remember(period, stats) { PrefsManager.getTodayBlockedAttempts(ctx) }
+                val totalAttempts = remember(period, stats) { PrefsManager.getTodayTotalBlockedAttempts(ctx) }
+                val isLeakAlertsOn = remember(stats) { PrefsManager.isLeakAlertsEnabled(ctx) }
 
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
@@ -4105,8 +4144,8 @@ fun AnalyticsScreen(apps: List<AppInfo>) {
                                     Icon(Icons.Default.Security, null, tint = Red, modifier = Modifier.size(18.dp))
                                 }
                                 Column {
-                                    Text("Leak Radar & Trackers", color = OnBg, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                                    Text("Real-time background shield", color = Dim, fontSize = 11.sp)
+                                    Text(if (period == "today") "Leak Radar" else "Leak Radar · Today", color = OnBg, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                                    Text("Background activity monitor", color = Dim, fontSize = 11.sp)
                                 }
                             }
 
@@ -4251,7 +4290,8 @@ fun AnalyticsScreen(apps: List<AppInfo>) {
                         }
                     }
 
-                    // Blocked Pings Card
+                    // Shielded Apps Card (avoids duplicating Blocked Pings from Leak Radar)
+                    val shieldedCount = remember(apps) { apps.count { it.isShielded } }
                     Surface(
                         modifier = Modifier.weight(1f),
                         color = Yellow.copy(alpha = if (LocalThemeColors.current.isDark) 0.10f else 0.07f),
@@ -4263,18 +4303,18 @@ fun AnalyticsScreen(apps: List<AppInfo>) {
                                 Box(
                                     modifier = Modifier.size(28.dp).clip(CircleShape).background(Yellow.copy(alpha = 0.15f)),
                                     contentAlignment = Alignment.Center
-                                ) { Icon(Icons.Default.Block, null, tint = Yellow, modifier = Modifier.size(15.dp)) }
-                                Text("Pings Blocked", color = Yellow, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                ) { Icon(Icons.Default.Lock, null, tint = Yellow, modifier = Modifier.size(15.dp)) }
+                                Text("Shielded Apps", color = Yellow, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                             }
                             Spacer(Modifier.height(10.dp))
                             Text(
-                                text = "${stats?.blockedPingsCount ?: 0}",
+                                text = "$shieldedCount",
                                 color = OnBg,
                                 fontSize = 22.sp,
                                 fontWeight = FontWeight.Bold
                             )
                             Spacer(Modifier.height(2.dp))
-                            Text(text = "background leaks cut", color = Dim, fontSize = 10.sp)
+                            Text(text = "of ${apps.size} monitored", color = Dim, fontSize = 10.sp)
                         }
                     }
                 }
@@ -4520,62 +4560,116 @@ fun AnalyticsScreen(apps: List<AppInfo>) {
 /* ─── Logs Screen ─── */
 @Composable
 fun LogsScreen(logs: List<String>) {
+    var activeFilter by remember { mutableStateOf("ALL") }
+    val parsedLogs = remember(logs.toList()) { logs.map { parseLogEntry(it) } }
+    val filteredLogs = remember(parsedLogs, activeFilter) {
+        if (activeFilter == "ALL") parsedLogs else parsedLogs.filter { it.level == activeFilter }
+    }
+
     Column(modifier = Modifier.fillMaxSize().background(BG)) {
-        // Legend strip
+        // Interactive level filter chips
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(Surf)
-                .padding(horizontal = 16.dp, vertical = 10.dp),
-            horizontalArrangement = Arrangement.spacedBy(16.dp),
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             listOf(
-                Triple("V", Dim, "Verbose"),
-                Triple("D", Blue, "Debug"),
+                Triple("ALL", OnBg, "All"),
                 Triple("I", Green, "Info"),
                 Triple("W", Yellow, "Warn"),
-                Triple("E", Red, "Error")
-            ).forEach { (t, c, full) ->
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                Triple("E", Red, "Error"),
+                Triple("D", Blue, "Debug")
+            ).forEach { (code, color, label) ->
+                val selected = activeFilter == code
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = if (selected) color.copy(alpha = 0.14f) else Surf2,
+                    border = BorderStroke(1.dp, if (selected) color.copy(alpha = 0.55f) else CardBorder),
+                    modifier = Modifier.clickable { activeFilter = code }
                 ) {
-                    Box(modifier = Modifier.size(7.dp).clip(CircleShape).background(c))
-                    Text(full, color = Dim, fontSize = 10.sp, fontWeight = FontWeight.Medium)
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Box(modifier = Modifier.size(6.dp).clip(CircleShape).background(if (selected) color else color.copy(alpha = 0.5f)))
+                        Text(
+                            label,
+                            color = if (selected) color else Dim,
+                            fontSize = 11.sp,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                        )
+                    }
                 }
             }
         }
         HorizontalDivider(color = CardBorder)
-        if (logs.isEmpty()) {
+        if (filteredLogs.isEmpty()) {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Icon(Icons.Default.Terminal, null, tint = Dim.copy(alpha = 0.4f), modifier = Modifier.size(36.dp))
-                    Text("No log entries yet.", color = Dim, fontSize = 13.sp)
+                    Text(if (logs.isEmpty()) "No log entries yet" else "No matching entries", color = Dim, fontSize = 13.sp)
                 }
             }
         } else {
             LazyColumn(
-                modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(3.dp)
+                modifier = Modifier.fillMaxSize().padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                items(logs) { log ->
-                    val isDark = LocalThemeColors.current.isDark
-                    val logColor = when {
-                        "  W  " in log -> Yellow
-                        "  E  " in log -> Red
-                        "  D  " in log -> Blue
-                        "  I  " in log -> Green
-                        else           -> Dim
+                items(filteredLogs) { entry ->
+                    val logColor = when (entry.level) {
+                        "W" -> Yellow
+                        "E" -> Red
+                        "D" -> Blue
+                        "I" -> Green
+                        else -> Dim
                     }
-                    Text(
-                        log,
-                        color = logColor,
-                        fontSize = 11.sp,
-                        fontFamily = FontFamily.Monospace,
-                        lineHeight = 16.sp,
-                        modifier = Modifier.padding(vertical = 1.dp)
-                    )
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = Surf,
+                        border = BorderStroke(1.dp, CardBorder),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.Top,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = logColor.copy(alpha = 0.14f),
+                                border = BorderStroke(0.8.dp, logColor.copy(alpha = 0.35f))
+                            ) {
+                                Text(
+                                    entry.level,
+                                    color = logColor,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                            }
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    entry.message,
+                                    color = OnBg,
+                                    fontSize = 12.5.sp,
+                                    lineHeight = 17.sp,
+                                    fontWeight = FontWeight.Medium
+                                )
+                                if (entry.timestamp.isNotEmpty()) {
+                                    Text(
+                                        entry.timestamp,
+                                        color = Dim,
+                                        fontSize = 10.5.sp,
+                                        fontFamily = FontFamily.Monospace
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
