@@ -31,13 +31,17 @@
 
 ### 📸 Screenshots
 
-| Firewall Home | Restricted Apps | 3-Tier Policy Sheet | Schedules |
-| :---: | :---: | :---: | :---: |
-| <img src="screenshots/01-firewall-home.jpg" alt="Firewall Home" width="200" /> | <img src="screenshots/02-restricted-apps.jpg" alt="Restricted Apps" width="200" /> | <img src="screenshots/03-app-policy-sheet.jpg" alt="App Policy Sheet" width="200" /> | <img src="screenshots/04-schedules.jpg" alt="Schedules" width="200" /> |
+| Firewall Home | Restricted Apps | 3-Tier Policy Sheet |
+| :---: | :---: | :---: |
+| <img src="screenshots/01-firewall-home.jpg" alt="Firewall Home" width="230" /> | <img src="screenshots/02-restricted-apps.jpg" alt="Restricted Apps" width="230" /> | <img src="screenshots/03-app-policy-sheet.jpg" alt="App Policy Sheet" width="230" /> |
 
-| Add Schedule | Analytics & Leak Radar | Live Logs | Settings |
-| :---: | :---: | :---: | :---: |
-| <img src="screenshots/05-add-schedule.jpg" alt="Add Schedule" width="200" /> | <img src="screenshots/06-analytics.jpg" alt="Analytics" width="200" /> | <img src="screenshots/07-logs.jpg" alt="Live Logs" width="200" /> | <img src="screenshots/08-settings.jpg" alt="Settings" width="200" /> |
+| Schedules | Add Schedule | App Selector |
+| :---: | :---: | :---: |
+| <img src="screenshots/04-schedules.jpg" alt="Schedules" width="230" /> | <img src="screenshots/05-add-schedule.jpg" alt="Add Schedule" width="230" /> | <img src="screenshots/06-schedule-apps.jpg" alt="Configure Schedule Apps" width="230" /> |
+
+| Analytics & Leak Radar | Live Logs | Settings |
+| :---: | :---: | :---: |
+| <img src="screenshots/07-analytics.jpg" alt="Analytics & Leak Radar" width="230" /> | <img src="screenshots/08-logs.jpg" alt="Live Logs" width="230" /> | <img src="screenshots/09-settings.jpg" alt="Settings" width="230" /> |
 
 ---
 
