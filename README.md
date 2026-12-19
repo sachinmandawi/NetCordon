@@ -20,12 +20,14 @@
 ### ✨ Highlights
 
 * **Zero Root, Zero VPN & Zero Ads** — Direct OS network control via Shizuku ADB binder. Free, open-source, no battery drain, and works alongside your real VPN.
-* **Smart Shield (Single-Tick ✓)** — Auto-cuts background traffic when an app is closed or screen is locked. Restores instantly when reopened.
-* **Total Blackout** — 100% internet drop for chosen apps on Wi-Fi and Mobile data, plus per-network rules and daily data quotas.
+* **Smart Shield & Strict Push Block** — Auto-cuts background traffic on close and resumes on open; optional per-app Chain-3 strict mode blocks even FCM push wake-ups while closed.
+* **Total Blackout, Quotas & Bulk Controls** — 100% offline blocking, Wi-Fi/Mobile controls, custom MB/GB daily limits with 80% warning alerts, and long-press bulk multi-select.
 * **Scheduled Firewall** — Custom timers for bedtime, study, work, or gaming with repeat days and instant rule restore.
-* **Analytics & Leak Radar** — Per-app Wi-Fi/Mobile usage stats, estimated data saved, and background activity alerts.
-* **Floating Speedometer & Biometric Lock** — Draggable live speed overlay and Fingerprint/PIN app lock (auto-locks on screen off).
-* **Lightweight & Signed Updates** — R8-minified ~1.85 MB release APK with persistent signing for seamless in-place updates and GitHub release checks.
+* **Quick Settings Tile & Chain-3 Watchdog** — 1-tap Pause/Resume tile from notification shade, automatic Chain-3 health check/re-enable, and optional new-app install shield alerts.
+* **Analytics, Leak Radar & Persistent Logs** — Per-app Wi-Fi/Mobile usage, smart sort/filters (`50MB+`, `Data`, `Leaks`), compact today's MB tags, and disk-persisted rotating logs (500 entries).
+* **Speedometer Pro & Biometric Lock** — Edge-snapping live speed bubble with saved position, compact mode, auto-hide in landscape, plus Fingerprint/PIN app lock (auto-locks on screen off).
+* **AMOLED, Material You & Auto-Backup** — Pure `#000000` AMOLED mode, Android 12+ dynamic colors, local JSON auto-backup snapshots, and 3-step live Shizuku setup guide.
+* **Lightweight & Signed Updates** — R8-minified ~1.89 MB release APK with persistent signing for seamless in-place updates and GitHub release checks.
 
 ---
 
@@ -55,7 +57,7 @@
 
 ### ⬇️ Download
 
-Grab the latest signed, ad-free release APK (~1.85 MB) from [GitHub Releases](https://github.com/sachinmandawi/NetCordon/releases/latest).
+Grab the latest signed, ad-free release APK (~1.89 MB) from [GitHub Releases](https://github.com/sachinmandawi/NetCordon/releases/latest).
 
 ---
 
