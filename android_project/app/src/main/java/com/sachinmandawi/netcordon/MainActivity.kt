@@ -1,5 +1,14 @@
 package com.sachinmandawi.netcordon
 
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import com.sachinmandawi.updater.UpdateAvailableDialog
+import com.sachinmandawi.updater.UpdateCardInfo
+import com.sachinmandawi.updater.UpdateDialogColors
+import com.sachinmandawi.updater.UpdateDialogState
+import com.sachinmandawi.updater.UpdateDownloadDialog
+import com.sachinmandawi.updater.WhatsNewDialog
+import com.sachinmandawi.updater.extractReleaseBullets
 import android.app.Activity
 import android.app.AppOpsManager
 import android.content.Context
@@ -742,10 +751,23 @@ fun NetCordonApp(
     }
 
     // Auto update check (24h cooldown)
-    var autoUpdateResult by remember { mutableStateOf<UpdateCheckResult?>(null) }
-    var showAutoUpdateDialog by remember { mutableStateOf(false) }
-    var autoUpdateDownloading by remember { mutableStateOf(false) }
-    var autoUpdateProgress by remember { mutableFloatStateOf(0f) }
+    val tc = LocalThemeColors.current
+    val updateColors = UpdateDialogColors(
+        isDark = tc.isDark,
+        background = tc.bg,
+        surface = tc.surf,
+        surfaceVariant = tc.surf2,
+        border = tc.cardBorder,
+        text = tc.onBg,
+        muted = tc.dim,
+        accent = tc.green,
+        onAccent = tc.onGreen,
+        success = tc.green,
+        error = tc.red
+    )
+    val currentVerForUpdater = remember { AppUpdateManager.getCurrentVersion(ctx) }
+    var autoUpdateState by remember { mutableStateOf<UpdateDialogState>(UpdateDialogState.Hidden) }
+    var autoUpdateJob by remember { mutableStateOf<Job?>(null) }
     LaunchedEffect(Unit) {
         val prefs = ctx.getSharedPreferences("netcordon_prefs", android.content.Context.MODE_PRIVATE)
         val now = System.currentTimeMillis()
@@ -754,91 +776,109 @@ fun NetCordonApp(
         val res = AppUpdateManager.checkForUpdate(ctx)
         prefs.edit().putLong("last_update_check_ms", System.currentTimeMillis()).apply()
         if (res.isUpdateAvailable) {
-            autoUpdateResult = res
-            showAutoUpdateDialog = true
+            autoUpdateState = UpdateDialogState.Available(
+                UpdateCardInfo(
+                    latestVersion = res.latestVersion,
+                    downloadUrl = res.downloadUrl,
+                    releaseNotes = res.releaseNotes,
+                    htmlUrl = res.htmlUrl
+                )
+            )
         }
     }
 
     // What's new after install (first open on a new version)
-    var whatsNewNotes by remember { mutableStateOf<String?>(null) }
-    var showWhatsNewDialog by remember { mutableStateOf(false) }
+    var whatsNewBullets by remember { mutableStateOf<List<String>?>(null) }
     LaunchedEffect(Unit) {
         val prefs = ctx.getSharedPreferences("netcordon_prefs", android.content.Context.MODE_PRIVATE)
         val current = AppUpdateManager.getCurrentVersion(ctx)
         val seen = prefs.getString("last_seen_whats_new_version", null)
         if (seen == current) return@LaunchedEffect
-        val notes = AppUpdateManager.formatReleaseNotes(AppUpdateManager.getReleaseNotesForVersion(current).getOrNull().orEmpty().trim())
+        val rawNotes = AppUpdateManager.getReleaseNotesForVersion(current).getOrNull().orEmpty().trim()
+        val bullets = extractReleaseBullets(rawNotes)
         prefs.edit().putString("last_seen_whats_new_version", current).apply()
-        if (notes.isNotBlank()) {
-            whatsNewNotes = notes
-            showWhatsNewDialog = true
+        if (bullets.isNotEmpty()) {
+            whatsNewBullets = bullets
         }
     }
 
-    if (showAutoUpdateDialog && autoUpdateResult != null) {
-        val info = autoUpdateResult!!
-        AlertDialog(
-            onDismissRequest = { if (!autoUpdateDownloading) showAutoUpdateDialog = false },
-            title = { Text("Update available") },
-            text = {
-                Column {
-                    Text("${info.latestVersion} is available")
-                    Spacer(Modifier.height(4.dp))
-                    Text("Current: ${info.currentVersion}", color = OnSurfaceDim, fontSize = 13.sp)
-                    if (autoUpdateDownloading) {
-                        Spacer(Modifier.height(12.dp))
-                        LinearProgressIndicator(progress = { autoUpdateProgress }, modifier = Modifier.fillMaxWidth())
-                        Spacer(Modifier.height(6.dp))
-                        Text("${(autoUpdateProgress * 100).toInt()}%", fontSize = 12.sp)
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    if (autoUpdateDownloading) return@TextButton
-                    if (info.downloadUrl.isBlank()) {
-                        showModernToast("No APK download URL found")
-                        return@TextButton
-                    }
-                    autoUpdateDownloading = true
-                    autoUpdateProgress = 0f
-                    coroutineScope.launch {
-                        AppUpdateManager.downloadAndInstallApk(
-                            context = ctx,
-                            downloadUrl = info.downloadUrl,
-                            onProgress = { p -> autoUpdateProgress = p },
-                            onComplete = { autoUpdateDownloading = false },
-                            onError = { msg ->
-                                autoUpdateDownloading = false
-                                showModernToast(msg)
-                            }
-                        )
-                    }
-                }) {
-                    Text(if (autoUpdateDownloading) "Downloading..." else "Download")
-                }
-            },
-            dismissButton = {
-                if (!autoUpdateDownloading) {
-                    TextButton(onClick = { showAutoUpdateDialog = false }) { Text("Later") }
+    fun startAutoUpdateDownload(card: UpdateCardInfo) {
+        if (!card.downloadUrl.endsWith(".apk", ignoreCase = true)) {
+            try {
+                ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(card.htmlUrl.ifBlank { "https://github.com/sachinmandawi/NetCordon/releases" })))
+            } catch (_: Exception) {
+            }
+            autoUpdateState = UpdateDialogState.Hidden
+            return
+        }
+        autoUpdateJob?.cancel()
+        autoUpdateState = UpdateDialogState.Downloading(card)
+        autoUpdateJob = coroutineScope.launch {
+            val res = AppUpdateManager.downloadApkWithProgress(ctx, card.downloadUrl) { done, total ->
+                autoUpdateState = UpdateDialogState.Downloading(card, done, total)
+            }
+            res.onSuccess { file ->
+                autoUpdateState = UpdateDialogState.Ready(card, file)
+            }.onFailure { err ->
+                if (err !is CancellationException) {
+                    autoUpdateState = UpdateDialogState.Failed(
+                        update = card,
+                        message = err.localizedMessage ?: "Download failed"
+                    )
                 }
             }
-        )
+        }
     }
 
-    if (showWhatsNewDialog && whatsNewNotes != null) {
-        val current = remember { AppUpdateManager.getCurrentVersion(ctx) }
-        AlertDialog(
-            onDismissRequest = { showWhatsNewDialog = false },
-            title = { Text("🎉 What's new in v$current") },
-            text = {
-                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
-                    Text(whatsNewNotes!!, fontSize = 13.sp, lineHeight = 18.sp)
+    when (val st = autoUpdateState) {
+        is UpdateDialogState.Available -> UpdateAvailableDialog(
+            currentVersion = currentVerForUpdater,
+            update = st.update,
+            appName = "NetCordon",
+            colors = updateColors,
+            onDismiss = { autoUpdateState = UpdateDialogState.Hidden },
+            onDownload = { startAutoUpdateDownload(st.update) }
+        )
+        is UpdateDialogState.Downloading,
+        is UpdateDialogState.Ready,
+        is UpdateDialogState.Failed -> UpdateDownloadDialog(
+            currentVersion = currentVerForUpdater,
+            state = st,
+            appName = "NetCordon",
+            colors = updateColors,
+            onCancel = {
+                autoUpdateJob?.cancel()
+                autoUpdateState = UpdateDialogState.Hidden
+            },
+            onInstall = { apk ->
+                val err = AppUpdateManager.installApk(ctx, apk)
+                if (err != null) {
+                    val card = (st as? UpdateDialogState.Ready)?.update ?: return@UpdateDownloadDialog
+                    autoUpdateState = UpdateDialogState.Failed(card, err)
                 }
             },
-            confirmButton = {
-                TextButton(onClick = { showWhatsNewDialog = false }) { Text("Got it") }
-            }
+            onRetry = {
+                val card = (st as? UpdateDialogState.Failed)?.update ?: return@UpdateDownloadDialog
+                startAutoUpdateDownload(card)
+            },
+            onOpenBrowser = { url ->
+                autoUpdateState = UpdateDialogState.Hidden
+                try {
+                    ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                } catch (_: Exception) {
+                }
+            },
+            onDismiss = { autoUpdateState = UpdateDialogState.Hidden }
+        )
+        UpdateDialogState.Hidden -> Unit
+    }
+
+    whatsNewBullets?.let { bullets ->
+        WhatsNewDialog(
+            version = currentVerForUpdater,
+            notes = bullets,
+            colors = updateColors,
+            onDismiss = { whatsNewBullets = null }
         )
     }
 
@@ -6599,26 +6639,43 @@ fun SettingsScreen(
         item { SecHeader("About") }
         item {
             var isCheckingUpdate by remember { mutableStateOf(false) }
-            var updateResult by remember { mutableStateOf<UpdateCheckResult?>(null) }
-            var showUpdateDialog by remember { mutableStateOf(false) }
-            var isDownloading by remember { mutableStateOf(false) }
-            var downloadProgress by remember { mutableFloatStateOf(0f) }
-            var downloadStatusText by remember { mutableStateOf("") }
+            var updateDialogState by remember { mutableStateOf<UpdateDialogState>(UpdateDialogState.Hidden) }
+            var updateDownloadJob by remember { mutableStateOf<Job?>(null) }
             var showBugReportDialog by remember { mutableStateOf(false) }
             var bugTitle by remember { mutableStateOf("") }
             var bugDescription by remember { mutableStateOf("") }
             var includeDeviceInfo by remember { mutableStateOf(true) }
 
+            val tcSettings = LocalThemeColors.current
+            val settingsUpdateColors = UpdateDialogColors(
+                isDark = tcSettings.isDark,
+                background = tcSettings.bg,
+                surface = tcSettings.surf,
+                surfaceVariant = tcSettings.surf2,
+                border = tcSettings.cardBorder,
+                text = tcSettings.onBg,
+                muted = tcSettings.dim,
+                accent = tcSettings.green,
+                onAccent = tcSettings.onGreen,
+                success = tcSettings.green,
+                error = tcSettings.red
+            )
             val currentAppVersion = remember { AppUpdateManager.getCurrentVersion(ctx) }
             val runUpdateCheck: () -> Unit = {
-                if (!isCheckingUpdate && !isDownloading) {
+                if (!isCheckingUpdate && updateDialogState !is UpdateDialogState.Downloading) {
                     isCheckingUpdate = true
                     coroutineScope.launch {
                         val res = AppUpdateManager.checkForUpdate(ctx)
                         isCheckingUpdate = false
-                        updateResult = res
                         when {
-                            res.isUpdateAvailable -> showUpdateDialog = true
+                            res.isUpdateAvailable -> updateDialogState = UpdateDialogState.Available(
+                                UpdateCardInfo(
+                                    latestVersion = res.latestVersion,
+                                    downloadUrl = res.downloadUrl,
+                                    releaseNotes = res.releaseNotes,
+                                    htmlUrl = res.htmlUrl
+                                )
+                            )
                             res.noReleasePublished -> onShowToast("No GitHub release published yet (Current: ${res.currentVersion})")
                             res.errorMessage != null -> onShowToast("Update check: ${res.errorMessage}")
                             else -> onShowToast("You're on the latest version (${res.currentVersion}) 🚀")
@@ -6807,72 +6864,74 @@ fun SettingsScreen(
                 )
             }
 
-            // Update Available Dialog
-            if (showUpdateDialog && updateResult != null) {
-                val info = updateResult!!
-                AlertDialog(
-                    onDismissRequest = { if (!isDownloading) showUpdateDialog = false },
-                    containerColor = Surf,
-                    title = { Text("Update available", color = OnBg, fontWeight = FontWeight.Bold, fontSize = 18.sp) },
-                    text = {
-                        Column {
-                            Text("${info.latestVersion} is available", color = OnBg, fontSize = 14.sp)
-                            Spacer(Modifier.height(4.dp))
-                            Text("Current: ${info.currentVersion}", color = Dim, fontSize = 13.sp)
-                            if (isDownloading) {
-                                Spacer(Modifier.height(12.dp))
-                                LinearProgressIndicator(
-                                    progress = { downloadProgress },
-                                    modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)),
-                                    color = Green,
-                                    trackColor = CardBorder
-                                )
-                                Spacer(Modifier.height(6.dp))
-                                Text("${(downloadProgress * 100).toInt()}%", color = Dim, fontSize = 12.sp)
-                            }
-                        }
-                    },
-                    confirmButton = {
-                        TextButton(onClick = {
-                            if (isDownloading) return@TextButton
-                            if (info.downloadUrl.endsWith(".apk", ignoreCase = true)) {
-                                isDownloading = true
-                                downloadProgress = 0f
-                                downloadStatusText = "Downloading APK..."
-                                coroutineScope.launch {
-                                    AppUpdateManager.downloadAndInstallApk(
-                                        context = ctx,
-                                        downloadUrl = info.downloadUrl,
-                                        onProgress = { p -> downloadProgress = p },
-                                        onComplete = {
-                                            isDownloading = false
-                                            showUpdateDialog = false
-                                        },
-                                        onError = { err ->
-                                            isDownloading = false
-                                            downloadStatusText = "Error: $err"
-                                            onShowToast("Update failed: $err")
-                                        }
-                                    )
-                                }
-                            } else {
-                                try {
-                                    ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(info.htmlUrl.ifEmpty { "https://github.com/sachinmandawi/NetCordon/releases" })))
-                                } catch (e: Exception) { e.printStackTrace() }
-                                showUpdateDialog = false
-                            }
-                        }) {
-                            Text(if (isDownloading) "Downloading..." else "Download", color = Green, fontWeight = FontWeight.Bold)
-                        }
-                    },
-                    dismissButton = {
-                        if (!isDownloading) {
-                            TextButton(onClick = { showUpdateDialog = false }) {
-                                Text("Later", color = Dim)
-                            }
+            // Update Available Dialog (shared clean dialogs)
+            fun startSettingsUpdateDownload(card: UpdateCardInfo) {
+                if (!card.downloadUrl.endsWith(".apk", ignoreCase = true)) {
+                    try {
+                        ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(card.htmlUrl.ifBlank { "https://github.com/sachinmandawi/NetCordon/releases" })))
+                    } catch (e: Exception) { e.printStackTrace() }
+                    updateDialogState = UpdateDialogState.Hidden
+                    return
+                }
+                updateDownloadJob?.cancel()
+                updateDialogState = UpdateDialogState.Downloading(card)
+                updateDownloadJob = coroutineScope.launch {
+                    val res = AppUpdateManager.downloadApkWithProgress(ctx, card.downloadUrl) { done, total ->
+                        updateDialogState = UpdateDialogState.Downloading(card, done, total)
+                    }
+                    res.onSuccess { file ->
+                        updateDialogState = UpdateDialogState.Ready(card, file)
+                    }.onFailure { err ->
+                        if (err !is CancellationException) {
+                            updateDialogState = UpdateDialogState.Failed(
+                                card,
+                                err.localizedMessage ?: "Download failed"
+                            )
                         }
                     }
+                }
+            }
+
+            when (val st = updateDialogState) {
+                is UpdateDialogState.Available -> UpdateAvailableDialog(
+                    currentVersion = currentAppVersion,
+                    update = st.update,
+                    appName = "NetCordon",
+                    colors = settingsUpdateColors,
+                    onDismiss = { updateDialogState = UpdateDialogState.Hidden },
+                    onDownload = { startSettingsUpdateDownload(st.update) }
                 )
+                is UpdateDialogState.Downloading,
+                is UpdateDialogState.Ready,
+                is UpdateDialogState.Failed -> UpdateDownloadDialog(
+                    currentVersion = currentAppVersion,
+                    state = st,
+                    appName = "NetCordon",
+                    colors = settingsUpdateColors,
+                    onCancel = {
+                        updateDownloadJob?.cancel()
+                        updateDialogState = UpdateDialogState.Hidden
+                    },
+                    onInstall = { apk ->
+                        val err = AppUpdateManager.installApk(ctx, apk)
+                        if (err != null) {
+                            val card = (st as? UpdateDialogState.Ready)?.update ?: return@UpdateDownloadDialog
+                            updateDialogState = UpdateDialogState.Failed(card, err)
+                        }
+                    },
+                    onRetry = {
+                        val card = (st as? UpdateDialogState.Failed)?.update ?: return@UpdateDownloadDialog
+                        startSettingsUpdateDownload(card)
+                    },
+                    onOpenBrowser = { url ->
+                        updateDialogState = UpdateDialogState.Hidden
+                        try {
+                            ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                        } catch (e: Exception) { e.printStackTrace() }
+                    },
+                    onDismiss = { updateDialogState = UpdateDialogState.Hidden }
+                )
+                UpdateDialogState.Hidden -> Unit
             }
         }
 

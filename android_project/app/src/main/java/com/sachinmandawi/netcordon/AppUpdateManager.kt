@@ -6,7 +6,9 @@ import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import androidx.core.content.FileProvider
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.File
@@ -192,6 +194,88 @@ object AppUpdateManager {
             if (l < c) return false
         }
         return false
+    }
+
+    suspend fun downloadApkWithProgress(
+        context: Context,
+        downloadUrl: String,
+        onProgress: (downloadedBytes: Long, totalBytes: Long) -> Unit
+    ): Result<File> = withContext(Dispatchers.IO) {
+        val outputFile = File(context.cacheDir, "NetCordon_latest_update.apk")
+        var realConn: HttpURLConnection? = null
+        try {
+            var currentUrl = downloadUrl
+            var redirectCount = 0
+            while (redirectCount < 5) {
+                val conn = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 15000
+                    readTimeout = 30000
+                    setRequestProperty("User-Agent", "NetCordon-Android")
+                    instanceFollowRedirects = false
+                }
+                val code = conn.responseCode
+                if (code == HttpURLConnection.HTTP_MOVED_PERM ||
+                    code == HttpURLConnection.HTTP_MOVED_TEMP ||
+                    code == HttpURLConnection.HTTP_SEE_OTHER ||
+                    code == 307 || code == 308
+                ) {
+                    val nextUrl = conn.getHeaderField("Location")
+                    conn.disconnect()
+                    if (nextUrl.isNullOrBlank()) {
+                        return@withContext Result.failure(Exception("Invalid redirect URL"))
+                    }
+                    currentUrl = URL(URL(currentUrl), nextUrl).toString()
+                    redirectCount++
+                } else {
+                    realConn = conn
+                    break
+                }
+            }
+
+            val finalConn = realConn ?: return@withContext Result.failure(Exception("Too many redirects while downloading update"))
+            val finalCode = finalConn.responseCode
+            if (finalCode != HttpURLConnection.HTTP_OK) {
+                return@withContext Result.failure(Exception("Download failed (HTTP $finalCode)"))
+            }
+
+            val totalBytes = finalConn.contentLengthLong
+            if (outputFile.exists()) outputFile.delete()
+            var lastReportAt = 0L
+            finalConn.inputStream.use { input ->
+                FileOutputStream(outputFile).use { output ->
+                    val buffer = ByteArray(64 * 1024)
+                    var bytesRead: Int
+                    var totalRead = 0L
+                    while (input.read(buffer).also { bytesRead = it } != -1) {
+                        if (!isActive) throw CancellationException("Download cancelled")
+                        output.write(buffer, 0, bytesRead)
+                        totalRead += bytesRead
+                        val now = System.currentTimeMillis()
+                        if (now - lastReportAt >= 80L) {
+                            lastReportAt = now
+                            val bytesSoFar = totalRead
+                            withContext(Dispatchers.Main) {
+                                onProgress(bytesSoFar, totalBytes)
+                            }
+                        }
+                    }
+                    output.flush()
+                }
+            }
+            val finalTotal = if (totalBytes > 0L) totalBytes else outputFile.length()
+            withContext(Dispatchers.Main) {
+                onProgress(outputFile.length(), finalTotal)
+            }
+            Result.success(outputFile)
+        } catch (ce: CancellationException) {
+            if (outputFile.exists()) outputFile.delete()
+            throw ce
+        } catch (e: Exception) {
+            if (outputFile.exists()) outputFile.delete()
+            Result.failure(e)
+        } finally {
+            realConn?.disconnect()
+        }
     }
 
     suspend fun downloadAndInstallApk(
