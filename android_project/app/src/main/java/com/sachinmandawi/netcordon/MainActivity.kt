@@ -766,12 +766,8 @@ fun NetCordonApp(
         val prefs = ctx.getSharedPreferences("netcordon_prefs", android.content.Context.MODE_PRIVATE)
         val current = AppUpdateManager.getCurrentVersion(ctx)
         val seen = prefs.getString("last_seen_whats_new_version", null)
-        if (seen == null) {
-            prefs.edit().putString("last_seen_whats_new_version", current).apply()
-            return@LaunchedEffect
-        }
         if (seen == current) return@LaunchedEffect
-        val notes = AppUpdateManager.getReleaseNotesForVersion(current).getOrNull().orEmpty().trim()
+        val notes = AppUpdateManager.formatReleaseNotes(AppUpdateManager.getReleaseNotesForVersion(current).getOrNull().orEmpty().trim())
         prefs.edit().putString("last_seen_whats_new_version", current).apply()
         if (notes.isNotBlank()) {
             whatsNewNotes = notes
@@ -832,7 +828,7 @@ fun NetCordonApp(
         val current = remember { AppUpdateManager.getCurrentVersion(ctx) }
         AlertDialog(
             onDismissRequest = { showWhatsNewDialog = false },
-            title = { Text("What's new in v$current") },
+            title = { Text("🎉 What's new in v$current") },
             text = {
                 Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
                     Text(whatsNewNotes!!, fontSize = 13.sp, lineHeight = 18.sp)
@@ -6841,15 +6837,6 @@ fun SettingsScreen(
                                         fontWeight = FontWeight.Bold,
                                         fontSize = 13.sp
                                     )
-                                    if (info.releaseNotes.isNotBlank()) {
-                                        Spacer(Modifier.height(6.dp))
-                                        Text(
-                                            text = info.releaseNotes.take(300),
-                                            color = OnBg,
-                                            fontSize = 11.5.sp,
-                                            lineHeight = 16.sp
-                                        )
-                                    }
                                 }
                             }
 

@@ -146,6 +146,30 @@ object AppUpdateManager {
         }
     }
 
+    fun formatReleaseNotes(raw: String): String {
+        if (raw.isBlank()) return ""
+        val lines = raw.replace("\r\n", "\n").trim().lines()
+        val out = mutableListOf<String>()
+        var firstHeadingDone = false
+        for (line in lines) {
+            val t = line.trim()
+            when {
+                t.isEmpty() -> { if (out.isNotEmpty() && out.last().isNotEmpty()) out.add("") }
+                t.startsWith("### ") -> out.add("🔹 " + t.removePrefix("### ").trim())
+                t.startsWith("## ") -> {
+                    val title = t.removePrefix("## ").trim()
+                    out.add((if (!firstHeadingDone) "✨ " else "🛠 ") + title)
+                    firstHeadingDone = true
+                }
+                t.startsWith("# ") -> out.add("🎉 " + t.removePrefix("# ").trim())
+                t.startsWith("- ") || t.startsWith("* ") -> out.add("• " + t.drop(2).trim())
+                Regex("^\\d+\\.\\s+").containsMatchIn(t) -> out.add("• " + t.replaceFirst(Regex("^\\d+\\.\\s+"), ""))
+                else -> out.add(t)
+            }
+        }
+        return out.joinToString("\n").trim()
+    }
+
     internal fun isVersionNewer(latest: String, current: String): Boolean {
         if (latest.isBlank()) return false
         val cleanLatest = latest.removePrefix("v").removePrefix("V").trim()
