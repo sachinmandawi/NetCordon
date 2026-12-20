@@ -782,12 +782,14 @@ fun NetCordonApp(
             title = { Text("Update available") },
             text = {
                 Column {
-                    Text("NetCordon ${info.latestVersion} is available (current ${info.currentVersion}).")
+                    Text("${info.latestVersion} is available")
+                    Spacer(Modifier.height(4.dp))
+                    Text("Current: ${info.currentVersion}", color = OnSurfaceDim, fontSize = 13.sp)
                     if (autoUpdateDownloading) {
                         Spacer(Modifier.height(12.dp))
                         LinearProgressIndicator(progress = { autoUpdateProgress }, modifier = Modifier.fillMaxWidth())
                         Spacer(Modifier.height(6.dp))
-                        Text("${(autoUpdateProgress * 100).toInt()}%")
+                        Text("${(autoUpdateProgress * 100).toInt()}%", fontSize = 12.sp)
                     }
                 }
             },
@@ -6811,98 +6813,56 @@ fun SettingsScreen(
                 AlertDialog(
                     onDismissRequest = { if (!isDownloading) showUpdateDialog = false },
                     containerColor = Surf,
-                    title = {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Icon(Icons.Default.Download, null, tint = Green, modifier = Modifier.size(24.dp))
-                            Text("New Update Available! 🎉", color = OnBg, fontWeight = FontWeight.Bold, fontSize = 18.sp)
-                        }
-                    },
+                    title = { Text("Update available", color = OnBg, fontWeight = FontWeight.Bold, fontSize = 18.sp) },
                     text = {
-                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Text(
-                                text = "A new version of NetCordon is ready to install:",
-                                color = Dim,
-                                fontSize = 13.sp
-                            )
-                            Surface(
-                                shape = RoundedCornerShape(10.dp),
-                                color = BG,
-                                border = BorderStroke(1.dp, CardBorder),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Column(modifier = Modifier.padding(12.dp)) {
-                                    Text(
-                                        text = "Version: ${info.latestVersion} (Current: ${info.currentVersion})",
-                                        color = Green,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 13.sp
-                                    )
-                                }
-                            }
-
+                        Column {
+                            Text("${info.latestVersion} is available", color = OnBg, fontSize = 14.sp)
+                            Spacer(Modifier.height(4.dp))
+                            Text("Current: ${info.currentVersion}", color = Dim, fontSize = 13.sp)
                             if (isDownloading) {
-                                Spacer(Modifier.height(6.dp))
-                                Text(
-                                    text = if (downloadStatusText.isNotEmpty()) downloadStatusText else "Downloading update... ${(downloadProgress * 100).toInt()}%",
-                                    color = Green,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Medium
-                                )
+                                Spacer(Modifier.height(12.dp))
                                 LinearProgressIndicator(
                                     progress = { downloadProgress },
                                     modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)),
                                     color = Green,
                                     trackColor = CardBorder
                                 )
-                            } else {
-                                Text(
-                                    text = "Installs in-place · Settings stay safe",
-                                    color = Dim,
-                                    fontSize = 11.sp,
-                                    lineHeight = 15.sp
-                                )
+                                Spacer(Modifier.height(6.dp))
+                                Text("${(downloadProgress * 100).toInt()}%", color = Dim, fontSize = 12.sp)
                             }
                         }
                     },
                     confirmButton = {
-                        if (isDownloading) {
-                            // Disabled while downloading
-                        } else {
-                            Button(
-                                onClick = {
-                                    if (info.downloadUrl.endsWith(".apk", ignoreCase = true)) {
-                                        isDownloading = true
-                                        downloadProgress = 0f
-                                        downloadStatusText = "Downloading APK..."
-                                        coroutineScope.launch {
-                                            AppUpdateManager.downloadAndInstallApk(
-                                                context = ctx,
-                                                downloadUrl = info.downloadUrl,
-                                                onProgress = { p -> downloadProgress = p },
-                                                onComplete = {
-                                                    isDownloading = false
-                                                    showUpdateDialog = false
-                                                },
-                                                onError = { err ->
-                                                    isDownloading = false
-                                                    downloadStatusText = "Error: $err"
-                                                    onShowToast("Update failed: $err")
-                                                }
-                                            )
+                        TextButton(onClick = {
+                            if (isDownloading) return@TextButton
+                            if (info.downloadUrl.endsWith(".apk", ignoreCase = true)) {
+                                isDownloading = true
+                                downloadProgress = 0f
+                                downloadStatusText = "Downloading APK..."
+                                coroutineScope.launch {
+                                    AppUpdateManager.downloadAndInstallApk(
+                                        context = ctx,
+                                        downloadUrl = info.downloadUrl,
+                                        onProgress = { p -> downloadProgress = p },
+                                        onComplete = {
+                                            isDownloading = false
+                                            showUpdateDialog = false
+                                        },
+                                        onError = { err ->
+                                            isDownloading = false
+                                            downloadStatusText = "Error: $err"
+                                            onShowToast("Update failed: $err")
                                         }
-                                    } else {
-                                        try {
-                                            ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(info.htmlUrl.ifEmpty { "https://github.com/sachinmandawi/NetCordon/releases" })))
-                                        } catch (e: Exception) {
-                                            e.printStackTrace()
-                                        }
-                                        showUpdateDialog = false
-                                    }
-                                },
-                                colors = ButtonDefaults.buttonColors(containerColor = Green)
-                            ) {
-                                Text("Download & Install", color = OnGreen, fontWeight = FontWeight.Bold)
+                                    )
+                                }
+                            } else {
+                                try {
+                                    ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(info.htmlUrl.ifEmpty { "https://github.com/sachinmandawi/NetCordon/releases" })))
+                                } catch (e: Exception) { e.printStackTrace() }
+                                showUpdateDialog = false
                             }
+                        }) {
+                            Text(if (isDownloading) "Downloading..." else "Download", color = Green, fontWeight = FontWeight.Bold)
                         }
                     },
                     dismissButton = {
