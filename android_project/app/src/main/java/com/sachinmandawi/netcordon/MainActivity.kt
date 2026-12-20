@@ -759,6 +759,26 @@ fun NetCordonApp(
         }
     }
 
+    // What's new after install (first open on a new version)
+    var whatsNewNotes by remember { mutableStateOf<String?>(null) }
+    var showWhatsNewDialog by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        val prefs = ctx.getSharedPreferences("netcordon_prefs", android.content.Context.MODE_PRIVATE)
+        val current = AppUpdateManager.getCurrentVersion(ctx)
+        val seen = prefs.getString("last_seen_whats_new_version", null)
+        if (seen == null) {
+            prefs.edit().putString("last_seen_whats_new_version", current).apply()
+            return@LaunchedEffect
+        }
+        if (seen == current) return@LaunchedEffect
+        val notes = AppUpdateManager.getReleaseNotesForVersion(current).getOrNull().orEmpty().trim()
+        prefs.edit().putString("last_seen_whats_new_version", current).apply()
+        if (notes.isNotBlank()) {
+            whatsNewNotes = notes
+            showWhatsNewDialog = true
+        }
+    }
+
     if (showAutoUpdateDialog && autoUpdateResult != null) {
         val info = autoUpdateResult!!
         AlertDialog(
@@ -804,6 +824,22 @@ fun NetCordonApp(
                 if (!autoUpdateDownloading) {
                     TextButton(onClick = { showAutoUpdateDialog = false }) { Text("Later") }
                 }
+            }
+        )
+    }
+
+    if (showWhatsNewDialog && whatsNewNotes != null) {
+        val current = remember { AppUpdateManager.getCurrentVersion(ctx) }
+        AlertDialog(
+            onDismissRequest = { showWhatsNewDialog = false },
+            title = { Text("What's new in v$current") },
+            text = {
+                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                    Text(whatsNewNotes!!, fontSize = 13.sp, lineHeight = 18.sp)
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showWhatsNewDialog = false }) { Text("Got it") }
             }
         )
     }

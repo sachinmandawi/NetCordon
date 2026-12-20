@@ -122,6 +122,30 @@ object AppUpdateManager {
         }
     }
 
+    suspend fun getReleaseNotesForVersion(version: String): Result<String> = withContext(Dispatchers.IO) {
+        var conn: HttpURLConnection? = null
+        try {
+            val tag = version.removePrefix("v").removePrefix("V").trim()
+            val url = URL("https://api.github.com/repos/sachinmandawi/NetCordon/releases/tags/v$tag")
+            conn = (url.openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                setRequestProperty("Accept", "application/vnd.github.v3+json")
+                setRequestProperty("User-Agent", "NetCordon-Android")
+                connectTimeout = 10000
+                readTimeout = 10000
+            }
+            if (conn.responseCode != HttpURLConnection.HTTP_OK) {
+                return@withContext Result.failure(Exception("HTTP ${conn.responseCode}"))
+            }
+            val body = conn.inputStream.bufferedReader().use { it.readText() }
+            Result.success(JSONObject(body).optString("body", "").trim())
+        } catch (e: Exception) {
+            Result.failure(e)
+        } finally {
+            conn?.disconnect()
+        }
+    }
+
     internal fun isVersionNewer(latest: String, current: String): Boolean {
         if (latest.isBlank()) return false
         val cleanLatest = latest.removePrefix("v").removePrefix("V").trim()
