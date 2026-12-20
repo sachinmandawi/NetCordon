@@ -763,6 +763,7 @@ fun NetCordonApp(
         accent = tc.green,
         onAccent = tc.onGreen,
         success = tc.green,
+        onSuccess = tc.onGreen,
         error = tc.red
     )
     val currentVerForUpdater = remember { AppUpdateManager.getCurrentVersion(ctx) }
@@ -6658,6 +6659,7 @@ fun SettingsScreen(
                 accent = tcSettings.green,
                 onAccent = tcSettings.onGreen,
                 success = tcSettings.green,
+                onSuccess = tcSettings.onGreen,
                 error = tcSettings.red
             )
             val currentAppVersion = remember { AppUpdateManager.getCurrentVersion(ctx) }
