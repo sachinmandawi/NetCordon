@@ -741,6 +741,73 @@ fun NetCordonApp(
         }
     }
 
+    // Auto update check (24h cooldown)
+    var autoUpdateResult by remember { mutableStateOf<UpdateCheckResult?>(null) }
+    var showAutoUpdateDialog by remember { mutableStateOf(false) }
+    var autoUpdateDownloading by remember { mutableStateOf(false) }
+    var autoUpdateProgress by remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(Unit) {
+        val prefs = ctx.getSharedPreferences("netcordon_prefs", android.content.Context.MODE_PRIVATE)
+        val now = System.currentTimeMillis()
+        val last = prefs.getLong("last_update_check_ms", 0L)
+        if (now - last < 24L * 60L * 60L * 1000L) return@LaunchedEffect
+        val res = AppUpdateManager.checkForUpdate(ctx)
+        prefs.edit().putLong("last_update_check_ms", System.currentTimeMillis()).apply()
+        if (res.isUpdateAvailable) {
+            autoUpdateResult = res
+            showAutoUpdateDialog = true
+        }
+    }
+
+    if (showAutoUpdateDialog && autoUpdateResult != null) {
+        val info = autoUpdateResult!!
+        AlertDialog(
+            onDismissRequest = { if (!autoUpdateDownloading) showAutoUpdateDialog = false },
+            title = { Text("Update available") },
+            text = {
+                Column {
+                    Text("NetCordon ${info.latestVersion} is available (current ${info.currentVersion}).")
+                    if (autoUpdateDownloading) {
+                        Spacer(Modifier.height(12.dp))
+                        LinearProgressIndicator(progress = { autoUpdateProgress }, modifier = Modifier.fillMaxWidth())
+                        Spacer(Modifier.height(6.dp))
+                        Text("${(autoUpdateProgress * 100).toInt()}%")
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    if (autoUpdateDownloading) return@TextButton
+                    if (info.downloadUrl.isBlank()) {
+                        showModernToast("No APK download URL found")
+                        return@TextButton
+                    }
+                    autoUpdateDownloading = true
+                    autoUpdateProgress = 0f
+                    coroutineScope.launch {
+                        AppUpdateManager.downloadAndInstallApk(
+                            context = ctx,
+                            downloadUrl = info.downloadUrl,
+                            onProgress = { p -> autoUpdateProgress = p },
+                            onComplete = { autoUpdateDownloading = false },
+                            onError = { msg ->
+                                autoUpdateDownloading = false
+                                showModernToast(msg)
+                            }
+                        )
+                    }
+                }) {
+                    Text(if (autoUpdateDownloading) "Downloading..." else "Download")
+                }
+            },
+            dismissButton = {
+                if (!autoUpdateDownloading) {
+                    TextButton(onClick = { showAutoUpdateDialog = false }) { Text("Later") }
+                }
+            }
+        )
+    }
+
     DisposableEffect(act) {
         act?.onShizukuPermissionResult = { granted ->
             shizukuOk = granted
@@ -6428,7 +6495,7 @@ fun SettingsScreen(
 
         item { Spacer(Modifier.height(10.dp)) }
 
-        // ── Support (Optional · Copy-only) ──
+        // ── Support / Donate ──
         item { SecHeader("Support") }
         item {
             val copyToClipboard: (String, String) -> Unit = { label, value ->
@@ -6440,30 +6507,53 @@ fun SettingsScreen(
                     onShowToast("Unable to copy $label")
                 }
             }
+            var showDonatePage by remember { mutableStateOf(false) }
+            if (showDonatePage) {
+                androidx.compose.ui.window.Dialog(
+                    onDismissRequest = { showDonatePage = false },
+                    properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)
+                ) {
+                    com.sachinmandawi.donate.DonateScreen(
+                        config = com.sachinmandawi.donate.DonateConfig(
+                            appName = "NetCordon",
+                            buyMeACoffeeUrl = "https://buymeacoffee.com/smandavi202",
+                            githubRepoUrl = "https://github.com/sachinmandawi/NetCordon",
+                            description = "Free, open-source & ad-free. If NetCordon helps you, your support keeps updates coming.",
+                            otherMethods = listOf(
+                                com.sachinmandawi.donate.DonateMethodPresets.upi("darkcaptain@ybl", com.sachinmandawi.netcordon.R.drawable.ic_upi),
+                                com.sachinmandawi.donate.DonateMethodPresets.binancePay("1138545342", com.sachinmandawi.netcordon.R.drawable.ic_binance)
+                            )
+                        ),
+                        coffeeIconRes = com.sachinmandawi.netcordon.R.drawable.ic_buymeacoffee,
+                        onBack = { showDonatePage = false },
+                        onOpenUrl = { url -> try { ctx.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url))) } catch (_: Exception) {} },
+                        onCopyLink = { url -> copyToClipboard("Link", url) },
+                        onCopyMethod = { label, value -> copyToClipboard(label, value) },
+                        onShareApp = {
+                            try {
+                                val sendIntent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                                    type = "text/plain"
+                                    putExtra(android.content.Intent.EXTRA_TEXT, "https://github.com/sachinmandawi/NetCordon")
+                                }
+                                ctx.startActivity(android.content.Intent.createChooser(sendIntent, "Share NetCordon"))
+                            } catch (_: Exception) {}
+                        },
+                        onReportBug = {
+                            try { ctx.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("https://github.com/sachinmandawi/NetCordon/issues"))) } catch (_: Exception) {}
+                        },
+                        palette = com.sachinmandawi.donate.DonatePalette.fromColorScheme(MaterialTheme.colorScheme, isDark = isDarkMode)
+                    )
+                }
+            }
             SettingsCard {
                 PrefRow(
-                    label = "UPI · darkcaptain@ybl",
-                    sublabel = "Tap to copy UPI ID",
-                    icon = Icons.Default.CurrencyRupee,
-                    iconTint = Green,
-                    onClick = { copyToClipboard("UPI ID", "darkcaptain@ybl") },
+                    label = "Donate",
+                    sublabel = "Support development",
+                    icon = Icons.Default.Favorite,
+                    iconTint = Red,
+                    onClick = { showDonatePage = true },
                     trailing = {
-                        IconButton(onClick = { copyToClipboard("UPI ID", "darkcaptain@ybl") }) {
-                            Icon(Icons.Default.ContentCopy, contentDescription = "Copy UPI ID", tint = Dim, modifier = Modifier.size(18.dp))
-                        }
-                    }
-                )
-                HorizontalDivider(color = Div)
-                PrefRow(
-                    label = "Binance · 1138545342",
-                    sublabel = "Binance Pay ID · Tap to copy",
-                    icon = Icons.Default.Payments,
-                    iconTint = Yellow,
-                    onClick = { copyToClipboard("Binance Pay ID", "1138545342") },
-                    trailing = {
-                        IconButton(onClick = { copyToClipboard("Binance Pay ID", "1138545342") }) {
-                            Icon(Icons.Default.ContentCopy, contentDescription = "Copy Binance Pay ID", tint = Dim, modifier = Modifier.size(18.dp))
-                        }
+                        Icon(Icons.Default.ChevronRight, null, tint = Dim, modifier = Modifier.size(18.dp))
                     }
                 )
             }
