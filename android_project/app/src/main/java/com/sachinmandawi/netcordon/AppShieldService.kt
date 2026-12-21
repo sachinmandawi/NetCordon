@@ -574,6 +574,13 @@ class AppShieldService : Service() {
         updateForegroundNotification()
 
         val action = intent?.action
+        if (action == ACTION_PAUSE_FIREWALL || action == ACTION_RESUME_FIREWALL) {
+            val resume = action == ACTION_RESUME_FIREWALL
+            handler.post {
+                if (resume) resumeMonitoring() else pauseMonitoring()
+            }
+            return START_STICKY
+        }
         if (action == ACTION_NEW_APP_ALLOW || action == ACTION_NEW_APP_SHIELD || action == ACTION_NEW_APP_BLACKOUT) {
             val pkg = intent.getStringExtra(EXTRA_PACKAGE)
             val passedUid = intent.getIntExtra(EXTRA_UID, -1)
@@ -864,6 +871,73 @@ class AppShieldService : Service() {
         }
     }
 
+    // Pause from the persistent notification: restore rules but keep the
+    // foreground service (and its notification) alive so Resume stays tappable.
+    private fun pauseMonitoring() {
+        if (!PrefsManager.isServiceEnabled(this) && !isRunning) {
+            updateForegroundNotification()
+            return
+        }
+        PrefsManager.setServiceEnabled(this, false)
+        val pauseGen = serviceGeneration.incrementAndGet()
+        isRunning = false
+        if (::handler.isInitialized) {
+            handler.removeCallbacks(reapplyRunnable)
+            handler.removeCallbacks(checkForegroundRunnable)
+        }
+        val allShielded = HashSet(
+            shieldedPackages +
+            PrefsManager.getShieldedPackages(this) +
+            PrefsManager.getSmartShieldPackages(this) +
+            PrefsManager.getBlackoutPackages(this) +
+            PrefsManager.getWifiBlockedPackages(this) +
+            PrefsManager.getDataBlockedPackages(this) +
+            PrefsManager.getQuotaBlockedPackages(this)
+        )
+        val uidMapSnapshot = HashMap(packageUidMap).apply {
+            putAll(PrefsManager.getPackageUidMap(this@AppShieldService))
+        }
+        Thread {
+            try {
+                if (serviceGeneration.get() != pauseGen) return@Thread
+                val restoreRules = allShielded.mapNotNull { pkg ->
+                    val uid = uidMapSnapshot[pkg] ?: return@mapNotNull null
+                    ShizukuManager.BatchAppRule(pkg, uid, AppIsolationMode.ALLOWED, isForeground = true)
+                }
+                if (restoreRules.isNotEmpty() && serviceGeneration.get() == pauseGen) {
+                    ShizukuManager.applyBatchIsolationRules(restoreRules, blockNotifications = false, enableChain3 = false)
+                }
+                if (serviceGeneration.get() == pauseGen) {
+                    ShizukuManager.executeCommand("cmd connectivity set-chain3-enabled false")
+                }
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed restoring rules on pauseMonitoring", e)
+            }
+        }.start()
+        PersistentLogManager.append(this, "W", "Notification: Firewall paused")
+        NetCordonTileService.requestTileRefresh(this)
+        updateForegroundNotification()
+    }
+
+    private fun resumeMonitoring() {
+        val wasEnabled = PrefsManager.isServiceEnabled(this)
+        PrefsManager.setServiceEnabled(this, true)
+        loadPersistedState()
+        serviceGeneration.incrementAndGet()
+        handler.removeCallbacks(reapplyRunnable)
+        handler.postDelayed(reapplyRunnable, 250L)
+        if (!isRunning) {
+            isRunning = true
+            handler.post(checkForegroundRunnable)
+            Log.d(TAG, "AppShieldService resumed monitoring ${shieldedPackages.size} apps.")
+        }
+        if (!wasEnabled) {
+            PersistentLogManager.append(this, "I", "Notification: Firewall resumed")
+        }
+        NetCordonTileService.requestTileRefresh(this)
+        updateForegroundNotification()
+    }
+
     private fun stopMonitoring() {
         val stopGen = serviceGeneration.incrementAndGet()
         isRunning = false
@@ -941,14 +1015,38 @@ class AppShieldService : Service() {
             PendingIntent.FLAG_IMMUTABLE
         )
 
+        val serviceEnabled = PrefsManager.isServiceEnabled(this)
+        val toggleIntent = Intent(this, AppShieldService::class.java).apply {
+            action = if (serviceEnabled) ACTION_PAUSE_FIREWALL else ACTION_RESUME_FIREWALL
+        }
+        val togglePI = PendingIntent.getService(
+            this,
+            1011,
+            toggleIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
         return NotificationCompat.Builder(this, channelId)
-            .setContentTitle(if (isMin) "NetCordon" else "NetCordon Active")
-            .setContentText(if (isMin) "Protected" else "Background firewall and notification shield active")
+            .setContentTitle(when {
+                isMin -> "NetCordon"
+                serviceEnabled -> "NetCordon Active"
+                else -> "NetCordon Paused"
+            })
+            .setContentText(when {
+                isMin -> if (serviceEnabled) "Protected" else "Paused"
+                serviceEnabled -> "Background firewall and notification shield active"
+                else -> "Firewall paused - tap Resume to re-apply rules"
+            })
             .setSmallIcon(R.drawable.ic_notification)
             .setColor(0xFFFF5252.toInt())
             .setContentIntent(openIntent)
             .setOngoing(true)
             .setPriority(if (isMin) NotificationCompat.PRIORITY_MIN else NotificationCompat.PRIORITY_LOW)
+            .addAction(
+                if (serviceEnabled) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play,
+                if (serviceEnabled) "Pause Firewall" else "Resume Firewall",
+                togglePI
+            )
             .build()
     }
 
@@ -978,6 +1076,8 @@ class AppShieldService : Service() {
         const val ACTION_UPDATE = "com.sachinmandawi.netcordon.UPDATE"
         const val ACTION_UPDATE_RULES = "com.sachinmandawi.netcordon.UPDATE"
         const val ACTION_STOP   = "com.sachinmandawi.netcordon.STOP"
+        const val ACTION_PAUSE_FIREWALL  = "com.sachinmandawi.netcordon.PAUSE_FIREWALL"
+        const val ACTION_RESUME_FIREWALL = "com.sachinmandawi.netcordon.RESUME_FIREWALL"
         const val ACTION_QUICK_BLACKOUT = "com.sachinmandawi.netcordon.QUICK_BLACKOUT"
         const val ACTION_DISMISS        = "com.sachinmandawi.netcordon.DISMISS_ALERT"
         const val ACTION_EXTEND_QUOTA   = "com.sachinmandawi.netcordon.EXTEND_QUOTA"
