@@ -1243,7 +1243,22 @@ fun NetCordonApp(
             }
             "schedules" -> SubToolbar("Firewall Schedules", onBack = { screen = "home" })
             "analytics" -> SubToolbar("Network Analytics", onBack = { screen = "home" })
-            "logs" -> SubToolbar("Logs", onBack = { screen = "home" }) {
+            "logs" -> SubToolbar("Logs", onBack = { screen = "settings" }) {
+                IconButton(onClick = {
+                    if (logs.isEmpty()) {
+                        showModernToast("No logs to copy")
+                    } else {
+                        try {
+                            val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                            cm?.setPrimaryClip(android.content.ClipData.newPlainText("NetCordon Logs", logs.joinToString("\n")))
+                            showModernToast("Logs copied")
+                        } catch (_: Exception) {
+                            showModernToast("Unable to copy logs")
+                        }
+                    }
+                }) {
+                    Icon(Icons.Default.ContentCopy, contentDescription = "Copy logs", tint = OnBg.copy(alpha = 0.8f))
+                }
                 IconButton(onClick = {
                     logs.clear()
                     coroutineScope.launch(Dispatchers.IO) { PersistentLogManager.clear(ctx) }
@@ -1263,7 +1278,7 @@ fun NetCordonApp(
                     searching = false
                     searchQuery = ""
                 }
-                screen == "themes" -> screen = "settings"
+                screen == "themes" || screen == "logs" -> screen = "settings"
                 screen != "home" -> screen = "home"
             }
         }
@@ -1358,6 +1373,8 @@ fun NetCordonApp(
                     useDynamicColor = useDynamicColor, onDynamicColorChange = onDynamicColorChange,
                     activeThemeName = activeThemeName,
                     onOpenThemesGallery = { screen = "themes" },
+                    onOpenLogs = { screen = "logs" },
+                    logsCount = logs.size,
                     bootStart = bootStart, blockNotifs = blockNotifs, screenOffShield = screenOffShield,
                     appLockEnabled = appLockEnabled, serviceOn = serviceOn,
                     chain3Enabled = chain3Enabled, onRepairChain3 = repairChain3,
@@ -1442,7 +1459,7 @@ fun NetCordonApp(
         }
 
         /* ── Bottom Navigation Bar ── */
-        NetCordonBottomBar(selectedTab = if (screen == "themes") "settings" else screen, onSelectTab = { newTab ->
+        NetCordonBottomBar(selectedTab = if (screen == "themes" || screen == "logs") "settings" else screen, onSelectTab = { newTab ->
             if (screen != newTab) {
                 screen = newTab
             }
@@ -3424,7 +3441,6 @@ fun NetCordonBottomBar(selectedTab: String, onSelectTab: (String) -> Unit) {
                 Triple("home", "Firewall", Icons.Default.Shield),
                 Triple("schedules", "Schedules", Icons.Default.Schedule),
                 Triple("analytics", "Analytics", Icons.Default.Analytics),
-                Triple("logs", "Logs", Icons.Default.Terminal),
                 Triple("settings", "Settings", Icons.Default.Settings)
             ).forEach { (key, label, icon) ->
                 val isSelected = selectedTab == key
@@ -5462,6 +5478,8 @@ fun SettingsScreen(
     onDynamicColorChange: (Boolean) -> Unit = {},
     activeThemeName: String = "NetCordon",
     onOpenThemesGallery: () -> Unit = {},
+    onOpenLogs: () -> Unit = {},
+    logsCount: Int = 0,
     bootStart: Boolean,
     blockNotifs: Boolean,
     screenOffShield: Boolean,
@@ -6159,6 +6177,17 @@ fun SettingsScreen(
                     icon = Icons.Default.Fingerprint,
                     iconTint = Blue,
                     trailing = { NetCordonSwitch(checked = appLockEnabled, onCheckedChange = onAppLockChange) }
+                )
+                HorizontalDivider(color = Div)
+                PrefRow(
+                    label = "Logs",
+                    sublabel = if (logsCount == 1) "1 entry · View & clear" else "$logsCount entries · View & clear",
+                    icon = Icons.Default.Terminal,
+                    iconTint = Yellow,
+                    onClick = onOpenLogs,
+                    trailing = {
+                        Icon(Icons.Default.ChevronRight, null, tint = Dim, modifier = Modifier.size(18.dp))
+                    }
                 )
             }
         }
