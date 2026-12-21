@@ -50,6 +50,8 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.res.painterResource
@@ -963,6 +965,7 @@ fun NetCordonApp(
 
     /* ── Navigation ── */
     var screen      by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("home") } // home | analytics | logs | settings
+    val settingsListState = rememberLazyListState()
     var searching   by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
     var selectedAppForPolicy by remember { mutableStateOf<AppInfo?>(null) }
@@ -1268,6 +1271,13 @@ fun NetCordonApp(
                 }
             }
             "settings" -> SubToolbar("Settings", onBack = { screen = "home" })
+            "set_engine" -> SubToolbar("Engine & Permissions", onBack = { screen = "settings" })
+            "set_protection" -> SubToolbar("Protection", onBack = { screen = "settings" })
+            "set_tools" -> SubToolbar("Tools & Security", onBack = { screen = "settings" })
+            "set_backup" -> SubToolbar("Backup & Restore", onBack = { screen = "settings" })
+            "set_appearance" -> SubToolbar("Appearance", onBack = { screen = "settings" })
+            "set_donate" -> SubToolbar("Donate", onBack = { screen = "settings" })
+            "set_about" -> SubToolbar("About", onBack = { screen = "settings" })
             "themes" -> SubToolbar("Themes & Wallpapers", onBack = { screen = "settings" })
         }
 
@@ -1278,7 +1288,7 @@ fun NetCordonApp(
                     searching = false
                     searchQuery = ""
                 }
-                screen == "themes" || screen == "logs" -> screen = "settings"
+                screen == "themes" || screen == "logs" || screen.startsWith("set_") -> screen = "settings"
                 screen != "home" -> screen = "home"
             }
         }
@@ -1367,7 +1377,7 @@ fun NetCordonApp(
                 "schedules" -> SchedulesScreen(apps = apps)
                 "analytics" -> AnalyticsScreen(apps = apps)
                 "logs"     -> LogsScreen(logs)
-                "settings" -> SettingsScreen(
+                "settings", "set_engine", "set_protection", "set_tools", "set_backup", "set_appearance", "set_donate", "set_about" -> SettingsScreen(
                     isDarkMode = isDarkMode, onDarkModeChange = onDarkModeChange,
                     isAmoledMode = isAmoledMode, onAmoledModeChange = onAmoledModeChange,
                     useDynamicColor = useDynamicColor, onDynamicColorChange = onDynamicColorChange,
@@ -1375,6 +1385,18 @@ fun NetCordonApp(
                     onOpenThemesGallery = { screen = "themes" },
                     onOpenLogs = { screen = "logs" },
                     logsCount = logs.size,
+                    settingsPage = when (screen) {
+                        "set_engine" -> "engine"
+                        "set_protection" -> "protection"
+                        "set_tools" -> "tools"
+                        "set_backup" -> "backup"
+                        "set_appearance" -> "appearance"
+                        "set_donate" -> "donate"
+                        "set_about" -> "about"
+                        else -> "home"
+                    },
+                    onOpenCategory = { screen = it },
+                    settingsListState = settingsListState,
                     bootStart = bootStart, blockNotifs = blockNotifs, screenOffShield = screenOffShield,
                     appLockEnabled = appLockEnabled, serviceOn = serviceOn,
                     chain3Enabled = chain3Enabled, onRepairChain3 = repairChain3,
@@ -1459,7 +1481,7 @@ fun NetCordonApp(
         }
 
         /* ── Bottom Navigation Bar ── */
-        NetCordonBottomBar(selectedTab = if (screen == "themes" || screen == "logs") "settings" else screen, onSelectTab = { newTab ->
+        NetCordonBottomBar(selectedTab = if (screen == "themes" || screen == "logs" || screen == "settings" || screen.startsWith("set_")) "settings" else screen, onSelectTab = { newTab ->
             if (screen != newTab) {
                 screen = newTab
             }
@@ -5480,6 +5502,9 @@ fun SettingsScreen(
     onOpenThemesGallery: () -> Unit = {},
     onOpenLogs: () -> Unit = {},
     logsCount: Int = 0,
+    settingsPage: String = "home",
+    onOpenCategory: (String) -> Unit = {},
+    settingsListState: LazyListState? = null,
     bootStart: Boolean,
     blockNotifs: Boolean,
     screenOffShield: Boolean,
@@ -5522,10 +5547,78 @@ fun SettingsScreen(
         settingsLifecycle.lifecycle.addObserver(observer)
         onDispose { settingsLifecycle.lifecycle.removeObserver(observer) }
     }
-    LazyColumn(modifier = Modifier.fillMaxSize().background(if (AppThemeMeta.hasArt) Color.Transparent else BG)) {
+    val effectiveListState = settingsListState ?: rememberLazyListState()
+    LazyColumn(state = effectiveListState, modifier = Modifier.fillMaxSize().background(if (AppThemeMeta.hasArt) Color.Transparent else BG)) {
+
+        // ── Settings home: category list ──
+        if (settingsPage == "home") {
+            item { Spacer(Modifier.height(12.dp)) }
+            item {
+                SettingsCard {
+                    CategoryRow(
+                        title = "Engine & Permissions",
+                        sublabel = if (shizukuOk) "Shizuku connected" else "Shizuku not connected",
+                        sublabelTint = if (shizukuOk) Dim else Yellow,
+                        icon = Icons.Default.Bolt,
+                        iconTint = Yellow,
+                        onClick = { onOpenCategory("set_engine") }
+                    )
+                    HorizontalDivider(color = Div)
+                    CategoryRow(
+                        title = "Protection",
+                        sublabel = "Leak alerts · Screen-off shield",
+                        icon = Icons.Default.Security,
+                        iconTint = Green,
+                        onClick = { onOpenCategory("set_protection") }
+                    )
+                    HorizontalDivider(color = Div)
+                    CategoryRow(
+                        title = "Tools & Security",
+                        sublabel = "Speedometer · App Lock · Logs",
+                        icon = Icons.Default.Tune,
+                        iconTint = Blue,
+                        onClick = { onOpenCategory("set_tools") }
+                    )
+                    HorizontalDivider(color = Div)
+                    CategoryRow(
+                        title = "Backup & Restore",
+                        sublabel = "Export · Import · Auto-backup",
+                        icon = Icons.Default.Upload,
+                        iconTint = Yellow,
+                        onClick = { onOpenCategory("set_backup") }
+                    )
+                    HorizontalDivider(color = Div)
+                    CategoryRow(
+                        title = "Appearance",
+                        sublabel = "$activeThemeName · Dark mode",
+                        icon = Icons.Default.ColorLens,
+                        iconTint = Green,
+                        onClick = { onOpenCategory("set_appearance") }
+                    )
+                    HorizontalDivider(color = Div)
+                    CategoryRow(
+                        title = "Donate",
+                        sublabel = "Buy Me a Coffee · UPI · Binance",
+                        drawableRes = R.drawable.ic_buymeacoffee,
+                        onClick = { onOpenCategory("set_donate") }
+                    )
+                    HorizontalDivider(color = Div)
+                    CategoryRow(
+                        title = "About",
+                        sublabel = "Updates · Bug report · Share · GitHub",
+                        icon = Icons.Default.Info,
+                        iconTint = Blue,
+                        onClick = { onOpenCategory("set_about") }
+                    )
+                }
+            }
+        }
 
         // ── 1. Core Engine & System Permissions ──
-        item { SecHeader("Core Engine & Permissions") }
+        if (settingsPage == "engine") {
+            item { SecHeader("Shizuku Engine") }
+        }
+        if (settingsPage == "engine") {
         item {
             var showShizukuTestDialog by remember { mutableStateOf(false) }
             var shizukuTestMessage by remember { mutableStateOf("") }
@@ -5914,11 +6007,14 @@ fun SettingsScreen(
                 }
             }
         }
+        }
 
         item { Spacer(Modifier.height(10.dp)) }
 
         // Boot & System Permissions Card
-        item {
+        if (settingsPage == "engine") {
+            item { SecHeader("System & Permissions") }
+            item {
             SettingsCard {
                 PrefRow(
                     label = "Start on Boot",
@@ -6033,10 +6129,11 @@ fun SettingsScreen(
                 )
             }
         }
+        }
 
         // ── 2. Protection ──
-        item { SecHeader("Protection") }
-        item {
+        if (settingsPage == "protection") {
+            item {
             SettingsCard {
                 PrefRow(
                     label = "Leak Alerts",
@@ -6071,10 +6168,11 @@ fun SettingsScreen(
                 )
             }
         }
+        }
 
         // ── 3. Tools & Security ──
-        item { SecHeader("Tools & Security") }
-        item {
+        if (settingsPage == "tools") {
+            item {
             SettingsCard {
                 PrefRow(
                     label = "Speedometer Overlay",
@@ -6191,10 +6289,11 @@ fun SettingsScreen(
                 )
             }
         }
+        }
 
         // ── 4. Backup ──
-        item { SecHeader("Backup") }
-        item {
+        if (settingsPage == "backup") {
+            item {
             var showImportConfirmDialog by remember { mutableStateOf(false) }
             var importSummary by remember { mutableStateOf<ProfileImportSummary?>(null) }
             var pendingJsonContent by remember { mutableStateOf("") }
@@ -6545,10 +6644,11 @@ fun SettingsScreen(
                 )
             }
         }
+        }
 
         // ── 5. Appearance ──
-        item { SecHeader("Appearance") }
-        item {
+        if (settingsPage == "appearance") {
+            item {
             SettingsCard {
                 PrefRow(
                     label = "Themes & Wallpapers",
@@ -6596,12 +6696,13 @@ fun SettingsScreen(
                 }
             }
         }
+        }
 
         item { Spacer(Modifier.height(10.dp)) }
 
         // ── Support / Donate ──
-        item { SecHeader("Support") }
-        item {
+        if (settingsPage == "donate") {
+            item {
             val copyToClipboard: (String, String) -> Unit = { label, value ->
                 try {
                     val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
@@ -6662,12 +6763,13 @@ fun SettingsScreen(
                 )
             }
         }
+        }
 
         item { Spacer(Modifier.height(10.dp)) }
 
         // ── 6. About ──
-        item { SecHeader("About") }
-        item {
+        if (settingsPage == "about") {
+            item {
             var isCheckingUpdate by remember { mutableStateOf(false) }
             var updateDialogState by remember { mutableStateOf<UpdateDialogState>(UpdateDialogState.Hidden) }
             var updateDownloadJob by remember { mutableStateOf<Job?>(null) }
@@ -6965,8 +7067,53 @@ fun SettingsScreen(
                 UpdateDialogState.Hidden -> Unit
             }
         }
+        }
 
         item { Spacer(Modifier.height(40.dp)) }
+    }
+}
+
+/* ─── Settings Category Row (settings home list) ─── */
+@Composable
+private fun CategoryRow(
+    title: String,
+    sublabel: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector? = null,
+    iconTint: Color = Green,
+    drawableRes: Int? = null,
+    sublabelTint: Color = Dim,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth().clickable { onClick() }.padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(40.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(iconTint.copy(alpha = 0.15f))
+                .border(1.dp, iconTint.copy(alpha = 0.35f), RoundedCornerShape(12.dp)),
+            contentAlignment = Alignment.Center
+        ) {
+            if (drawableRes != null) {
+                Icon(
+                    painterResource(id = drawableRes),
+                    contentDescription = null,
+                    tint = Color.Unspecified,
+                    modifier = Modifier.size(26.dp)
+                )
+            } else if (icon != null) {
+                Icon(icon, contentDescription = null, tint = iconTint, modifier = Modifier.size(22.dp))
+            }
+        }
+        Column(modifier = Modifier.weight(1f)) {
+            Text(title, color = OnBg, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.height(2.dp))
+            Text(sublabel, color = sublabelTint, fontSize = 12.sp)
+        }
+        Icon(Icons.Default.ChevronRight, null, tint = Dim, modifier = Modifier.size(18.dp))
     }
 }
 
