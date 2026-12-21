@@ -1276,7 +1276,6 @@ fun NetCordonApp(
             "set_tools" -> SubToolbar("Tools & Security", onBack = { screen = "settings" })
             "set_backup" -> SubToolbar("Backup & Restore", onBack = { screen = "settings" })
             "set_appearance" -> SubToolbar("Appearance", onBack = { screen = "settings" })
-            "set_donate" -> SubToolbar("Donate", onBack = { screen = "settings" })
             "set_about" -> SubToolbar("About", onBack = { screen = "settings" })
             "themes" -> SubToolbar("Themes & Wallpapers", onBack = { screen = "settings" })
         }
@@ -1377,7 +1376,49 @@ fun NetCordonApp(
                 "schedules" -> SchedulesScreen(apps = apps)
                 "analytics" -> AnalyticsScreen(apps = apps)
                 "logs"     -> LogsScreen(logs)
-                "settings", "set_engine", "set_protection", "set_tools", "set_backup", "set_appearance", "set_donate", "set_about" -> SettingsScreen(
+                "set_donate" -> com.sachinmandawi.donate.DonateScreen(
+                    config = com.sachinmandawi.donate.DonateConfig(
+                        appName = "NetCordon",
+                        buyMeACoffeeUrl = "https://buymeacoffee.com/smandavi202",
+                        githubRepoUrl = "https://github.com/sachinmandawi/NetCordon",
+                        description = "Free, open-source & ad-free. If NetCordon helps you, your support keeps updates coming.",
+                        otherMethods = listOf(
+                            com.sachinmandawi.donate.DonateMethodPresets.upi("darkcaptain@ybl", com.sachinmandawi.netcordon.R.drawable.ic_upi),
+                            com.sachinmandawi.donate.DonateMethodPresets.binancePay("1138545342", com.sachinmandawi.netcordon.R.drawable.ic_binance)
+                        )
+                    ),
+                    coffeeIconRes = com.sachinmandawi.netcordon.R.drawable.ic_buymeacoffee,
+                    onBack = { screen = "settings" },
+                    onOpenUrl = { url -> try { ctx.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url))) } catch (_: Exception) {} },
+                    onCopyLink = { url ->
+                        try {
+                            val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                            cm?.setPrimaryClip(android.content.ClipData.newPlainText("Link", url))
+                            showModernToast("Link copied: $url")
+                        } catch (_: Exception) { showModernToast("Unable to copy Link") }
+                    },
+                    onCopyMethod = { label, value ->
+                        try {
+                            val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                            cm?.setPrimaryClip(android.content.ClipData.newPlainText(label, value))
+                            showModernToast("$label copied: $value")
+                        } catch (_: Exception) { showModernToast("Unable to copy $label") }
+                    },
+                    onShareApp = {
+                        try {
+                            val sendIntent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                                type = "text/plain"
+                                putExtra(android.content.Intent.EXTRA_TEXT, "https://github.com/sachinmandawi/NetCordon")
+                            }
+                            ctx.startActivity(android.content.Intent.createChooser(sendIntent, "Share NetCordon"))
+                        } catch (_: Exception) {}
+                    },
+                    onReportBug = {
+                        try { ctx.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("https://github.com/sachinmandawi/NetCordon/issues"))) } catch (_: Exception) {}
+                    },
+                    palette = com.sachinmandawi.donate.DonatePalette.fromColorScheme(MaterialTheme.colorScheme, isDark = isDarkMode)
+                )
+                "settings", "set_engine", "set_protection", "set_tools", "set_backup", "set_appearance", "set_about" -> SettingsScreen(
                     isDarkMode = isDarkMode, onDarkModeChange = onDarkModeChange,
                     isAmoledMode = isAmoledMode, onAmoledModeChange = onAmoledModeChange,
                     useDynamicColor = useDynamicColor, onDynamicColorChange = onDynamicColorChange,
@@ -1391,7 +1432,6 @@ fun NetCordonApp(
                         "set_tools" -> "tools"
                         "set_backup" -> "backup"
                         "set_appearance" -> "appearance"
-                        "set_donate" -> "donate"
                         "set_about" -> "about"
                         else -> "home"
                     },
@@ -6699,71 +6739,6 @@ fun SettingsScreen(
         }
 
         item { Spacer(Modifier.height(10.dp)) }
-
-        // ── Support / Donate ──
-        if (settingsPage == "donate") {
-            item {
-            val copyToClipboard: (String, String) -> Unit = { label, value ->
-                try {
-                    val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
-                    cm?.setPrimaryClip(android.content.ClipData.newPlainText(label, value))
-                    onShowToast("$label copied: $value")
-                } catch (_: Exception) {
-                    onShowToast("Unable to copy $label")
-                }
-            }
-            var showDonatePage by remember { mutableStateOf(false) }
-            if (showDonatePage) {
-                androidx.compose.ui.window.Dialog(
-                    onDismissRequest = { showDonatePage = false },
-                    properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)
-                ) {
-                    com.sachinmandawi.donate.DonateScreen(
-                        config = com.sachinmandawi.donate.DonateConfig(
-                            appName = "NetCordon",
-                            buyMeACoffeeUrl = "https://buymeacoffee.com/smandavi202",
-                            githubRepoUrl = "https://github.com/sachinmandawi/NetCordon",
-                            description = "Free, open-source & ad-free. If NetCordon helps you, your support keeps updates coming.",
-                            otherMethods = listOf(
-                                com.sachinmandawi.donate.DonateMethodPresets.upi("darkcaptain@ybl", com.sachinmandawi.netcordon.R.drawable.ic_upi),
-                                com.sachinmandawi.donate.DonateMethodPresets.binancePay("1138545342", com.sachinmandawi.netcordon.R.drawable.ic_binance)
-                            )
-                        ),
-                        coffeeIconRes = com.sachinmandawi.netcordon.R.drawable.ic_buymeacoffee,
-                        onBack = { showDonatePage = false },
-                        onOpenUrl = { url -> try { ctx.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url))) } catch (_: Exception) {} },
-                        onCopyLink = { url -> copyToClipboard("Link", url) },
-                        onCopyMethod = { label, value -> copyToClipboard(label, value) },
-                        onShareApp = {
-                            try {
-                                val sendIntent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
-                                    type = "text/plain"
-                                    putExtra(android.content.Intent.EXTRA_TEXT, "https://github.com/sachinmandawi/NetCordon")
-                                }
-                                ctx.startActivity(android.content.Intent.createChooser(sendIntent, "Share NetCordon"))
-                            } catch (_: Exception) {}
-                        },
-                        onReportBug = {
-                            try { ctx.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("https://github.com/sachinmandawi/NetCordon/issues"))) } catch (_: Exception) {}
-                        },
-                        palette = com.sachinmandawi.donate.DonatePalette.fromColorScheme(MaterialTheme.colorScheme, isDark = isDarkMode)
-                    )
-                }
-            }
-            SettingsCard {
-                PrefRow(
-                    label = "Donate",
-                    sublabel = "Support development",
-                    icon = Icons.Default.Favorite,
-                    iconTint = Red,
-                    onClick = { showDonatePage = true },
-                    trailing = {
-                        Icon(Icons.Default.ChevronRight, null, tint = Dim, modifier = Modifier.size(18.dp))
-                    }
-                )
-            }
-        }
-        }
 
         item { Spacer(Modifier.height(10.dp)) }
 
