@@ -56,7 +56,8 @@ fun ThemesGalleryContent(
     darkThemeId: String,
     onSetThemeMode: (ThemeMode) -> Unit,
     onSelectTheme: (ThemeSpec) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    extraControls: (@Composable () -> Unit)? = null
 ) {
     val c = AppThemePalette
     val haptics = LocalHapticFeedback.current
@@ -104,6 +105,12 @@ fun ThemesGalleryContent(
                         lineHeight = 16.sp
                     )
                 }
+            }
+        }
+
+        if (extraControls != null) {
+            item(key = "extra_controls") {
+                extraControls()
             }
         }
 

@@ -1417,9 +1417,8 @@ fun NetCordonApp(
             "set_protection" -> SubToolbar("Protection", onBack = { screen = "settings" })
             "set_tools" -> SubToolbar("Tools & Security", onBack = { screen = "settings" })
             "set_backup" -> SubToolbar("Backup", onBack = { screen = "settings" })
-            "set_appearance" -> SubToolbar("Themes", onBack = { screen = "settings" })
             "set_about" -> SubToolbar("About", onBack = { screen = "settings" })
-            "themes" -> SubToolbar("Themes & Wallpapers", onBack = { screen = "set_appearance" })
+            "themes" -> SubToolbar("Themes", onBack = { screen = "settings" })
         }
 
         /* ── Native Android System Back Navigation ── */
@@ -1430,7 +1429,7 @@ fun NetCordonApp(
                     searchQuery = ""
                 }
                 screen == "logs" -> screen = logsOrigin
-                screen == "themes" -> screen = "set_appearance"
+                screen == "themes" -> screen = "settings"
                 screen.startsWith("set_") -> screen = "settings"
                 screen != "home" -> navigateToTab("home")
             }
@@ -1439,10 +1438,6 @@ fun NetCordonApp(
         /* ── Shared Settings Screen renderer ── */
         val renderSettings: @Composable (String) -> Unit = { settingsPageKey ->
             SettingsScreen(
-                isDarkMode = isDarkMode, onDarkModeChange = onDarkModeChange,
-                isAmoledMode = isAmoledMode, onAmoledModeChange = onAmoledModeChange,
-                useDynamicColor = useDynamicColor, onDynamicColorChange = onDynamicColorChange,
-                activeThemeName = activeThemeName,
                 onOpenThemesGallery = { screen = "themes" },
                 onOpenLogs = { origin ->
                     logsOrigin = origin
@@ -1795,13 +1790,12 @@ fun NetCordonApp(
                         },
                         palette = com.sachinmandawi.donate.DonatePalette.fromColorScheme(MaterialTheme.colorScheme, isDark = isDarkMode)
                     )
-                    "set_engine", "set_protection", "set_tools", "set_backup", "set_appearance", "set_about" -> renderSettings(
+                    "set_engine", "set_protection", "set_tools", "set_backup", "set_about" -> renderSettings(
                         when (screen) {
                             "set_engine" -> "engine"
                             "set_protection" -> "protection"
                             "set_tools" -> "tools"
                             "set_backup" -> "backup"
-                            "set_appearance" -> "appearance"
                             else -> "about"
                         }
                     )
@@ -1811,7 +1805,22 @@ fun NetCordonApp(
                         darkThemeId = themeSelection.darkThemeId,
                         onSetThemeMode = onSetThemeMode,
                         onSelectTheme = onSelectTheme,
-                        modifier = Modifier.fillMaxSize()
+                        modifier = Modifier.fillMaxSize(),
+                        extraControls = if (isDarkMode) {
+                            {
+                                NCGroupCard {
+                                    NCSwitchRow(
+                                        icon = Icons.Default.Contrast,
+                                        iconBg = ncIconTintBg(OnBg, tc.isDark),
+                                        iconTint = OnBg,
+                                        title = "Pure AMOLED Black",
+                                        subtitle = "True #000000 background",
+                                        checked = isAmoledMode,
+                                        onCheckedChange = onAmoledModeChange
+                                    )
+                                }
+                            }
+                        } else null
                     )
                 }
             }
@@ -5874,13 +5883,6 @@ private const val NC_NOTISPOOL_REPO_URL = "https://github.com/sachinmandawi/Noti
 
 @Composable
 fun SettingsScreen(
-    isDarkMode: Boolean,
-    onDarkModeChange: (Boolean) -> Unit,
-    isAmoledMode: Boolean = false,
-    onAmoledModeChange: (Boolean) -> Unit = {},
-    useDynamicColor: Boolean = false,
-    onDynamicColorChange: (Boolean) -> Unit = {},
-    activeThemeName: String = "NetCordon",
     onOpenThemesGallery: () -> Unit = {},
     onOpenLogs: (String) -> Unit = {},
     logs: List<String> = emptyList(),
@@ -6251,7 +6253,7 @@ fun SettingsScreen(
                                     .background(ncIconTintBg(Green, tc.isDark))
                                     .clickable {
                                         showLogsDialog = false
-                                        onOpenLogs("settings")
+                                        onOpenLogs("set_tools")
                                     }
                                     .padding(horizontal = 7.dp, vertical = 3.dp)
                             ) {
@@ -6876,7 +6878,7 @@ fun SettingsScreen(
                         iconTint = Green,
                         title = "Themes",
                         showChevron = true,
-                        onClick = { onOpenCategory("set_appearance") }
+                        onClick = onOpenThemesGallery
                     )
                     NCGroupDivider()
                     NCActionRow(
@@ -6890,18 +6892,9 @@ fun SettingsScreen(
                 }
             }
 
-            // 4. Diagnostic Logs & Restore All Defaults
+            // 4. Restore All Defaults
             item {
                 NCGroupCard {
-                    NCActionRow(
-                        icon = Icons.Default.BugReport,
-                        iconBg = ncIconTintBg(Green, tc.isDark),
-                        iconTint = Green,
-                        title = "Diagnostic Logs",
-                        showChevron = true,
-                        onClick = { showLogsDialog = true }
-                    )
-                    NCGroupDivider()
                     NCActionRow(
                         icon = Icons.Default.Restore,
                         iconBg = ncIconTintBg(p.coral, tc.isDark),
@@ -7423,6 +7416,16 @@ fun SettingsScreen(
                         showChevron = true,
                         onClick = { onOpenLogs("set_tools") }
                     )
+                    NCGroupDivider()
+                    NCActionRow(
+                        icon = Icons.Default.BugReport,
+                        iconBg = ncIconTintBg(Green, tc.isDark),
+                        iconTint = Green,
+                        title = "Diagnostic Logs",
+                        subtitle = "App status & shareable report",
+                        showChevron = true,
+                        onClick = { showLogsDialog = true }
+                    )
                 }
             }
         }
@@ -7722,58 +7725,7 @@ fun SettingsScreen(
             }
         }
 
-        // ── 5. Themes & Appearance Subpage ──
-        if (settingsPage == "appearance") {
-            item {
-                NCGroupCard {
-                    NCActionRow(
-                        icon = Icons.Default.ColorLens,
-                        iconBg = ncIconTintBg(Green, tc.isDark),
-                        iconTint = Green,
-                        title = "Themes & Wallpapers",
-                        subtitle = "$activeThemeName · ${ThemeCatalog.all.size} themes",
-                        showChevron = true,
-                        onClick = onOpenThemesGallery
-                    )
-                    NCGroupDivider()
-                    NCSwitchRow(
-                        icon = if (isDarkMode) Icons.Default.DarkMode else Icons.Default.LightMode,
-                        iconBg = ncIconTintBg(if (isDarkMode) Blue else p.amber, tc.isDark),
-                        iconTint = if (isDarkMode) Blue else p.amber,
-                        title = "Dark Mode",
-                        subtitle = if (isDarkMode) (if (isAmoledMode) "Pure AMOLED black" else "Dark theme") else "Light theme",
-                        checked = isDarkMode,
-                        onCheckedChange = onDarkModeChange
-                    )
-                    if (isDarkMode) {
-                        NCGroupDivider()
-                        NCSwitchRow(
-                            icon = Icons.Default.Contrast,
-                            iconBg = ncIconTintBg(OnBg, tc.isDark),
-                            iconTint = OnBg,
-                            title = "Pure AMOLED Black",
-                            subtitle = "True #000000 background",
-                            checked = isAmoledMode,
-                            onCheckedChange = onAmoledModeChange
-                        )
-                    }
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                        NCGroupDivider()
-                        NCSwitchRow(
-                            icon = Icons.Default.Palette,
-                            iconBg = ncIconTintBg(Green, tc.isDark),
-                            iconTint = Green,
-                            title = "Dynamic Color",
-                            subtitle = "Match wallpaper (Material You)",
-                            checked = useDynamicColor,
-                            onCheckedChange = onDynamicColorChange
-                        )
-                    }
-                }
-            }
-        }
-
-        // ── 6. About Subpage fallback (same compact CleanBar card) ──
+        // ── 5. About Subpage fallback (same compact CleanBar card) ──
         if (settingsPage == "about") {
             item {
                 NCGroupCard {
