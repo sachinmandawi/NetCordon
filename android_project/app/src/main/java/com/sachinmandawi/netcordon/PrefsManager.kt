@@ -75,6 +75,19 @@ object PrefsManager {
         getPrefs(context).edit().putBoolean(KEY_SETUP_COMPLETED, completed).apply()
     }
 
+    /** Resets all app settings, rules, schedules, quotas & snapshots to defaults while keeping onboarding/setup gates. */
+    fun resetAllSettings(context: Context) {
+        val prefs = getPrefs(context)
+        val onboardingDone = prefs.getBoolean(KEY_ONBOARDING_COMPLETED, true)
+        val setupDone = prefs.getBoolean(KEY_SETUP_COMPLETED, true)
+        prefs.edit()
+            .clear()
+            .putBoolean(KEY_ONBOARDING_COMPLETED, onboardingDone)
+            .putBoolean(KEY_SETUP_COMPLETED, setupDone)
+            .apply()
+        runCatching { java.io.File(context.filesDir, AUTO_BACKUP_FILE).delete() }
+    }
+
     /* ── WiFi Blocked Packages ── */
     fun getWifiBlockedPackages(context: Context): Set<String> {
         return getPrefs(context).getStringSet(KEY_WIFI_BLOCKED_PACKAGES, emptySet()) ?: emptySet()

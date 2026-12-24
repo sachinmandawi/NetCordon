@@ -10,6 +10,7 @@ import com.sachinmandawi.updater.UpdateDownloadDialog
 import com.sachinmandawi.updater.WhatsNewDialog
 import com.sachinmandawi.updater.extractReleaseBullets
 import android.app.Activity
+import android.app.AlarmManager
 import android.app.AppOpsManager
 import android.content.Context
 import android.content.ContextWrapper
@@ -61,6 +62,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.filled.Launch
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
@@ -71,10 +73,15 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -96,6 +103,7 @@ import com.sachinmandawi.netcordon.themes.ThemeCatalog
 import com.sachinmandawi.netcordon.themes.ThemeMode
 import com.sachinmandawi.netcordon.themes.ThemePreferences
 import com.sachinmandawi.netcordon.themes.ThemeSelection
+import com.sachinmandawi.donate.DonatePalette
 import com.sachinmandawi.netcordon.themes.ThemesGalleryContent
 import com.sachinmandawi.netcordon.themes.themeScreenWallpaper
 
@@ -636,6 +644,21 @@ fun hasBatteryOptimizationIgnored(ctx: Context): Boolean = try {
     false
 }
 
+/* ─── Helper: Exact Alarm permission check (Android 12+) ─── */
+fun hasExactAlarmPerm(ctx: Context): Boolean = try {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) true
+    else (ctx.getSystemService(Context.ALARM_SERVICE) as? AlarmManager)?.canScheduleExactAlarms() == true
+} catch (_: Exception) {
+    false
+}
+
+/* ─── Helper: Overlay permission check (for Floating Speedometer) ─── */
+fun hasOverlayPerm(ctx: Context): Boolean = try {
+    Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.canDrawOverlays(ctx)
+} catch (_: Exception) {
+    false
+}
+
 /* ─── Helper: fetch installed user apps (72x72 icons for lower RAM/PSS) ─── */
 fun fetchInstalledApps(ctx: Context): List<AppInfo> {
     val pm = ctx.packageManager
@@ -738,6 +761,9 @@ fun NetCordonApp(
     var usageOk       by remember { mutableStateOf(hasUsageAccess(ctx)) }
     var notifOk       by remember { mutableStateOf(hasNotificationPerm(ctx)) }
     var batteryOk     by remember { mutableStateOf(hasBatteryOptimizationIgnored(ctx)) }
+    var exactAlarmOk  by remember { mutableStateOf(hasExactAlarmPerm(ctx)) }
+    var overlayOk     by remember { mutableStateOf(hasOverlayPerm(ctx)) }
+    var seasonalEvent by remember { mutableStateOf(currentSeasonalEvent()) }
 
     /* ── Live Lifecycle & Tab Refresh: Keep permissions up-to-date in real time ── */
     val act = ctx.findActivity() as? MainActivity
@@ -902,6 +928,9 @@ fun NetCordonApp(
                 usageOk = hasUsageAccess(ctx)
                 notifOk = hasNotificationPerm(ctx)
                 batteryOk = hasBatteryOptimizationIgnored(ctx)
+                exactAlarmOk = hasExactAlarmPerm(ctx)
+                overlayOk = hasOverlayPerm(ctx)
+                seasonalEvent = currentSeasonalEvent()
                 if (shizukuOk) {
                     coroutineScope.launch(Dispatchers.IO) {
                         val c3 = ShizukuManager.isChain3Enabled()
@@ -1182,16 +1211,55 @@ fun NetCordonApp(
                             )
                             Spacer(Modifier.width(9.dp))
                             Column(modifier = Modifier.weight(1f)) {
-                                Text("NetCordon", color = OnBg, fontSize = 17.sp, fontWeight = FontWeight.Bold, maxLines = 1)
-                                // Status pill inline
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    Box(modifier = Modifier.size(5.dp).clip(CircleShape).background(if (serviceOn) Green else Yellow))
-                                    Text(
-                                        text = if (serviceOn) "Firewall Active" else "Paused",
-                                        color = if (serviceOn) Green else Yellow,
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    Box {
+                                        Text(
+                                            "NetCordon",
+                                            color = OnBg,
+                                            fontSize = 17.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1
+                                        )
+                                        when (seasonalEvent) {
+                                            SeasonalEvent.CHRISTMAS -> SantaHatOverlay(
+                                                modifier = Modifier.offset(x = (-6).dp, y = (-7).dp)
+                                            )
+                                            SeasonalEvent.NEW_YEAR -> NewYearSparkleOverlay(
+                                                modifier = Modifier
+                                                    .align(Alignment.TopEnd)
+                                                    .offset(x = 11.dp, y = (-3).dp)
+                                            )
+                                            SeasonalEvent.REPUBLIC_DAY, SeasonalEvent.NONE -> Unit
+                                        }
+                                    }
+                                    if (seasonalEvent == SeasonalEvent.REPUBLIC_DAY) {
+                                        WavingFlagOverlay()
+                                    }
+                                }
+                                // Status pill inline (+ compact seasonal badge when active)
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Box(modifier = Modifier.size(5.dp).clip(CircleShape).background(if (serviceOn) Green else Yellow))
+                                        Text(
+                                            text = if (serviceOn) "Firewall Active" else "Paused",
+                                            color = if (serviceOn) Green else Yellow,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1
+                                        )
+                                    }
+                                    if (seasonalEvent != SeasonalEvent.NONE) {
+                                        SeasonalHeaderPill(event = seasonalEvent, isDark = tc.isDark)
+                                    }
                                 }
                             }
 
@@ -1271,11 +1339,11 @@ fun NetCordonApp(
                 }
             }
             "settings" -> SubToolbar("Settings", onBack = { screen = "home" })
-            "set_engine" -> SubToolbar("Engine & Permissions", onBack = { screen = "settings" })
+            "set_engine" -> SubToolbar("Permissions", onBack = { screen = "settings" })
             "set_protection" -> SubToolbar("Protection", onBack = { screen = "settings" })
             "set_tools" -> SubToolbar("Tools & Security", onBack = { screen = "settings" })
-            "set_backup" -> SubToolbar("Backup & Restore", onBack = { screen = "settings" })
-            "set_appearance" -> SubToolbar("Appearance", onBack = { screen = "settings" })
+            "set_backup" -> SubToolbar("Backup", onBack = { screen = "settings" })
+            "set_appearance" -> SubToolbar("Themes", onBack = { screen = "settings" })
             "set_about" -> SubToolbar("About", onBack = { screen = "settings" })
             "themes" -> SubToolbar("Themes & Wallpapers", onBack = { screen = "settings" })
         }
@@ -1424,8 +1492,14 @@ fun NetCordonApp(
                     useDynamicColor = useDynamicColor, onDynamicColorChange = onDynamicColorChange,
                     activeThemeName = activeThemeName,
                     onOpenThemesGallery = { screen = "themes" },
+                    onOpenSchedules = { screen = "schedules" },
                     onOpenLogs = { screen = "logs" },
+                    logs = logs,
                     logsCount = logs.size,
+                    onClearLogs = {
+                        logs.clear()
+                        coroutineScope.launch(Dispatchers.IO) { PersistentLogManager.clear(ctx) }
+                    },
                     settingsPage = when (screen) {
                         "set_engine" -> "engine"
                         "set_protection" -> "protection"
@@ -1448,6 +1522,7 @@ fun NetCordonApp(
                         pushLog("${timestamp()}  I  Alerts: New App Shield ${if (v) "Enabled" else "Disabled"}")
                     },
                     shizukuOk = shizukuOk, usageOk = usageOk, notifOk = notifOk, batteryOk = batteryOk,
+                    exactAlarmOk = exactAlarmOk, overlayOk = overlayOk,
                     onBoot = { bootStart = it; PrefsManager.setStartOnBoot(ctx, it); PrefsManager.saveAutoBackupAsync(ctx) },
                     onBlockNotifs = { v ->
                         blockNotifs = v
@@ -1490,6 +1565,118 @@ fun NetCordonApp(
                     onGrantNotif   = { if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) notifLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS) else notifOk = true },
                     onGrantBattery = triggerBatteryGrant,
                     onGrantShizuku = { Shizuku.requestPermission(1001) },
+                    onGrantExactAlarm = {
+                        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+                            exactAlarmOk = true
+                            showModernToast("Always allowed on this Android version")
+                        } else {
+                            try {
+                                ctx.startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM).apply {
+                                    data = Uri.parse("package:${ctx.packageName}")
+                                })
+                            } catch (_: Exception) {
+                                try {
+                                    ctx.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                                        data = Uri.parse("package:${ctx.packageName}")
+                                    })
+                                } catch (_: Exception) {
+                                    showModernToast("Could not open alarm settings")
+                                }
+                            }
+                        }
+                    },
+                    onGrantOverlay = {
+                        if (hasOverlayPerm(ctx)) {
+                            overlayOk = true
+                            try {
+                                ctx.startActivity(Intent(
+                                    Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                    Uri.parse("package:${ctx.packageName}")
+                                ))
+                            } catch (_: Exception) {
+                                showModernToast("Unable to open overlay settings")
+                            }
+                        } else if (ShizukuManager.hasShizukuPermission()) {
+                            coroutineScope.launch(Dispatchers.IO) {
+                                ShizukuManager.executeCommand("cmd appops set ${ctx.packageName} SYSTEM_ALERT_WINDOW allow")
+                                withContext(Dispatchers.Main) {
+                                    overlayOk = hasOverlayPerm(ctx)
+                                    if (!overlayOk) {
+                                        try {
+                                            ctx.startActivity(Intent(
+                                                Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                                Uri.parse("package:${ctx.packageName}")
+                                            ))
+                                        } catch (_: Exception) {
+                                            showModernToast("Unable to open overlay settings")
+                                        }
+                                    }
+                                }
+                            }
+                        } else {
+                            try {
+                                ctx.startActivity(Intent(
+                                    Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                    Uri.parse("package:${ctx.packageName}")
+                                ))
+                            } catch (_: Exception) {
+                                showModernToast("Unable to open overlay settings")
+                            }
+                        }
+                    },
+                    onRestoreDefaults = {
+                        val prevSchedules = PrefsManager.getSchedules(ctx)
+                        val prevShielded = apps.filter { it.isShielded }
+                        prevSchedules.forEach { ScheduleReceiver.cancel(ctx, it.id) }
+                        FloatingSpeedometerService.stop(ctx)
+                        PrefsManager.resetAllSettings(ctx)
+                        ctx.getSharedPreferences("netcordon_theme_prefs", Context.MODE_PRIVATE).edit().clear().apply()
+                        coroutineScope.launch(Dispatchers.IO) {
+                            PersistentLogManager.clear(ctx)
+                            if (ShizukuManager.hasShizukuPermission() && prevShielded.isNotEmpty()) {
+                                val resetRules = prevShielded.map {
+                                    ShizukuManager.BatchAppRule(
+                                        packageName = it.packageName,
+                                        uid = it.uid,
+                                        mode = AppIsolationMode.ALLOWED,
+                                        isForeground = true,
+                                        strictBackground = false
+                                    )
+                                }
+                                ShizukuManager.applyBatchIsolationRules(
+                                    resetRules,
+                                    blockNotifications = false,
+                                    enableChain3 = false
+                                )
+                            }
+                            val reloaded = fetchInstalledApps(ctx)
+                            withContext(Dispatchers.Main) {
+                                logs.clear()
+                                apps = reloaded
+                                bootStart = PrefsManager.isStartOnBoot(ctx)
+                                serviceOn = PrefsManager.isServiceEnabled(ctx)
+                                showPkg = PrefsManager.isShowPkg(ctx)
+                                blockNotifs = PrefsManager.isBlockNotifications(ctx)
+                                screenOffShield = PrefsManager.isScreenOffShield(ctx)
+                                appLockEnabled = PrefsManager.isAppLockEnabled(ctx)
+                                leakAlertsEnabled = PrefsManager.isLeakAlertsEnabled(ctx)
+                                newAppAlertsEnabled = PrefsManager.isNewAppAlertsEnabled(ctx)
+                                if (serviceOn) {
+                                    syncService(reloaded)
+                                } else {
+                                    try {
+                                        ctx.startService(Intent(ctx, AppShieldService::class.java).apply {
+                                            action = AppShieldService.ACTION_STOP
+                                        })
+                                    } catch (_: Exception) {
+                                    }
+                                }
+                                NetCordonTileService.requestTileRefresh(ctx)
+                                onReloadThemePrefs()
+                                showModernToast("All defaults restored")
+                            }
+                        }
+                    },
                     onProfileRestored = {
                         coroutineScope.launch(Dispatchers.IO) {
                             val reloaded = fetchInstalledApps(ctx)
@@ -1614,6 +1801,15 @@ fun NetCordonApp(
                 }
             )
         }
+        }
+
+        // Non-interactive seasonal particles (completely unmounted when NONE = 0% CPU)
+        if (seasonalEvent != SeasonalEvent.NONE) {
+            SeasonalParticlesOverlay(
+                event = seasonalEvent,
+                isDark = tc.isDark,
+                accentColor = tc.green
+            )
         }
 
         // Modern Floating In-App Toast Pill (Centered above bottom bar)
@@ -2781,12 +2977,13 @@ fun AppPolicyBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
         containerColor = Surf,
+        shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
         dragHandle = {
             Box(
                 modifier = Modifier
-                    .padding(vertical = 12.dp)
-                    .width(36.dp)
-                    .height(4.dp)
+                    .padding(vertical = 10.dp)
+                    .width(34.dp)
+                    .height(3.5.dp)
                     .clip(RoundedCornerShape(2.dp))
                     .background(Div)
             )
@@ -2796,8 +2993,8 @@ fun AppPolicyBottomSheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp)
-                .padding(bottom = 28.dp)
+                .padding(horizontal = 16.dp)
+                .padding(bottom = 22.dp)
         ) {
             // App Header Row
             Row(
@@ -3219,69 +3416,172 @@ fun AppPolicyBottomSheet(
                         var quotaInput by remember { mutableStateOf(if (dailyQuota > 0L) (dailyQuota / (1024L * 1024L)).toString() else "") }
                         var unitGb by remember { mutableStateOf(false) }
                         var inputErr by remember { mutableStateOf(false) }
-                        AlertDialog(
+                        val tcQuota = LocalThemeColors.current
+                        Dialog(
                             onDismissRequest = { showCustomQuotaDialog = false },
-                            containerColor = Surf,
-                            title = { Text("Custom Daily Limit", color = OnBg, fontSize = 16.sp, fontWeight = FontWeight.Bold) },
-                            text = {
-                                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            properties = DialogProperties(usePlatformDefaultWidth = false)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .padding(horizontal = 24.dp)
+                                    .widthIn(max = 240.dp)
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(18.dp))
+                                    .background(Surf)
+                                    .border(1.dp, CardBorder, RoundedCornerShape(18.dp))
+                                    .padding(14.dp)
+                            ) {
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(34.dp)
+                                            .clip(CircleShape)
+                                            .background(ncIconTintBg(Green, tcQuota.isDark))
+                                            .border(1.dp, Green.copy(alpha = 0.45f), CircleShape),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.DataUsage,
+                                            contentDescription = null,
+                                            tint = Green,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+
+                                    Spacer(Modifier.height(8.dp))
+
+                                    Text(
+                                        text = "Custom Daily Limit",
+                                        color = OnBg,
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+
+                                    Spacer(Modifier.height(10.dp))
+
                                     OutlinedTextField(
                                         value = quotaInput,
                                         onValueChange = { quotaInput = it; inputErr = false },
-                                        label = { Text(if (unitGb) "Limit in GB" else "Limit in MB") },
+                                        placeholder = { Text(if (unitGb) "Limit in GB" else "Limit in MB", color = Dim, fontSize = 11.5.sp) },
                                         singleLine = true,
+                                        textStyle = TextStyle(color = OnBg, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold),
+                                        shape = RoundedCornerShape(10.dp),
                                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                                        isError = inputErr
+                                        isError = inputErr,
+                                        colors = OutlinedTextFieldDefaults.colors(
+                                            focusedBorderColor = Green,
+                                            unfocusedBorderColor = CardBorder,
+                                            focusedContainerColor = Surf2,
+                                            unfocusedContainerColor = Surf2,
+                                            focusedTextColor = OnBg,
+                                            unfocusedTextColor = OnBg
+                                        ),
+                                        modifier = Modifier.fillMaxWidth()
                                     )
-                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        FilterChip(selected = !unitGb, onClick = { unitGb = false }, label = { Text("MB") })
-                                        FilterChip(selected = unitGb, onClick = { unitGb = true }, label = { Text("GB") })
-                                    }
-                                    if (inputErr) {
-                                        Text("Enter a valid limit (1 MB – 100 GB)", color = Red, fontSize = 11.sp)
-                                    }
-                                }
-                            },
-                            confirmButton = {
-                                Button(
-                                    onClick = {
-                                        val parsed = PrefsManager.parseCustomQuotaBytes(quotaInput, unitGb)
-                                        if (parsed != null) {
-                                            dailyQuota = parsed
-                                            showCustomQuotaDialog = false
-                                        } else {
-                                            inputErr = true
+
+                                    Spacer(Modifier.height(8.dp))
+
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        listOf(false to "MB", true to "GB").forEach { (isGbOption, label) ->
+                                            val sel = unitGb == isGbOption
+                                            Box(
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .height(28.dp)
+                                                    .clip(RoundedCornerShape(8.dp))
+                                                    .background(if (sel) ncIconTintBg(Green, tcQuota.isDark) else Surf2)
+                                                    .border(1.dp, if (sel) Green.copy(alpha = 0.55f) else CardBorder, RoundedCornerShape(8.dp))
+                                                    .clickable { unitGb = isGbOption },
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Text(
+                                                    text = label,
+                                                    color = if (sel) Green else Dim,
+                                                    fontSize = 11.sp,
+                                                    fontWeight = FontWeight.Bold
+                                                )
+                                            }
                                         }
-                                    },
-                                    colors = ButtonDefaults.buttonColors(containerColor = Green)
-                                ) {
-                                    Text("Set Limit", color = OnGreen, fontWeight = FontWeight.Bold)
+                                    }
+
+                                    if (inputErr) {
+                                        Spacer(Modifier.height(6.dp))
+                                        Text(
+                                            text = "Enter a valid limit (1 MB – 100 GB)",
+                                            color = Red,
+                                            fontSize = 10.sp,
+                                            textAlign = TextAlign.Center
+                                        )
+                                    }
+
+                                    Spacer(Modifier.height(12.dp))
+
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(7.dp)
+                                    ) {
+                                        Button(
+                                            onClick = { showCustomQuotaDialog = false },
+                                            colors = ButtonDefaults.buttonColors(
+                                                containerColor = Surf2,
+                                                contentColor = Dim
+                                            ),
+                                            border = BorderStroke(1.dp, CardBorder),
+                                            shape = RoundedCornerShape(9.dp),
+                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                                            modifier = Modifier.weight(1f).height(32.dp)
+                                        ) {
+                                            Text("Cancel", fontSize = 11.5.sp, maxLines = 1)
+                                        }
+                                        Button(
+                                            onClick = {
+                                                val parsed = PrefsManager.parseCustomQuotaBytes(quotaInput, unitGb)
+                                                if (parsed != null) {
+                                                    dailyQuota = parsed
+                                                    showCustomQuotaDialog = false
+                                                } else {
+                                                    inputErr = true
+                                                }
+                                            },
+                                            colors = ButtonDefaults.buttonColors(
+                                                containerColor = Green,
+                                                contentColor = OnGreen
+                                            ),
+                                            shape = RoundedCornerShape(9.dp),
+                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                                            modifier = Modifier.weight(1.15f).height(32.dp)
+                                        ) {
+                                            Text("Set Limit", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                                        }
+                                    }
                                 }
-                            },
-                            dismissButton = {
-                                TextButton(onClick = { showCustomQuotaDialog = false }) { Text("Cancel", color = Dim) }
                             }
-                        )
+                        }
                     }
                 }
             }
 
-            Spacer(Modifier.height(18.dp))
+            Spacer(Modifier.height(14.dp))
 
             // Action Buttons: Cancel and Apply
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                OutlinedButton(
+                Button(
                     onClick = onDismiss,
                     modifier = Modifier
                         .weight(1f)
-                        .height(48.dp),
-                    shape = RoundedCornerShape(12.dp),
-                    border = BorderStroke(1.2.dp, CardBorder)
+                        .height(38.dp),
+                    shape = RoundedCornerShape(10.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = Surf2, contentColor = Dim),
+                    border = BorderStroke(1.dp, CardBorder),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
                 ) {
-                    Text("Cancel", color = Dim, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                    Text("Cancel", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
                 }
 
                 Button(
@@ -3289,14 +3589,15 @@ fun AppPolicyBottomSheet(
                         onApply(currentMode, dailyQuota, !wifiAllowed, !dataAllowed, strictBackground)
                     },
                     modifier = Modifier
-                        .weight(1.4f)
-                        .height(48.dp),
-                    shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = Green)
+                        .weight(1.35f)
+                        .height(38.dp),
+                    shape = RoundedCornerShape(10.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = Green, contentColor = OnGreen),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp)
                 ) {
-                    Icon(Icons.Default.CheckCircle, null, tint = OnGreen, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Apply", color = OnGreen, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                    Icon(Icons.Default.CheckCircle, null, tint = OnGreen, modifier = Modifier.size(15.dp))
+                    Spacer(Modifier.width(5.dp))
+                    Text("Apply", fontWeight = FontWeight.Bold, fontSize = 12.5.sp, maxLines = 1)
                 }
             }
         }
@@ -3966,69 +4267,89 @@ fun ScheduleAppSelectorDialog(
 
     val isBlackout = mode == AppIsolationMode.TOTAL_BLACKOUT
     val modeColor = if (isBlackout) Red else Yellow
+    val tcSel = LocalThemeColors.current
 
-    AlertDialog(
+    Dialog(
         onDismissRequest = onDismiss,
-        containerColor = Surf,
-        tonalElevation = 0.dp,
-        shape = RoundedCornerShape(26.dp),
-        title = {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Box(
-                    modifier = Modifier
-                        .size(38.dp)
-                        .background(modeColor.copy(alpha = 0.12f), CircleShape)
-                        .border(1.dp, modeColor.copy(alpha = 0.3f), CircleShape),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        if (isBlackout) Icons.Default.Block else Icons.Default.Shield,
-                        null,
-                        tint = modeColor,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-                Column {
-                    Text(
-                        text = "Configure Schedule Apps",
-                        color = OnBg,
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Spacer(Modifier.height(1.dp))
-                    Text(
-                        text = "${selectedPkgs.size} of ${allApps.size} apps selected",
-                        color = modeColor,
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                }
-            }
-        },
-        text = {
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Box(
+            modifier = Modifier
+                .padding(horizontal = 24.dp)
+                .widthIn(max = 268.dp)
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(18.dp))
+                .background(Surf)
+                .border(1.dp, CardBorder, RoundedCornerShape(18.dp))
+                .padding(14.dp)
+        ) {
             Column(
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                // Search Input Field (Clean, vertically centered, zero text clipping)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(30.dp)
+                            .clip(CircleShape)
+                            .background(ncIconTintBg(modeColor, tcSel.isDark))
+                            .border(1.dp, modeColor.copy(alpha = 0.35f), CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            if (isBlackout) Icons.Default.Block else Icons.Default.Shield,
+                            null,
+                            tint = modeColor,
+                            modifier = Modifier.size(15.dp)
+                        )
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Select Apps",
+                            color = OnBg,
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1
+                        )
+                        Text(
+                            text = "${selectedPkgs.size} of ${allApps.size} selected",
+                            color = modeColor,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1
+                        )
+                    }
+                    IconButton(
+                        onClick = onDismiss,
+                        modifier = Modifier.size(24.dp)
+                    ) {
+                        Icon(Icons.Default.Close, contentDescription = "Close", tint = Dim, modifier = Modifier.size(16.dp))
+                    }
+                }
+
+                // Compact search input
                 Surface(
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(10.dp),
                     color = Surf2,
                     border = BorderStroke(1.dp, if (searchQuery.isNotEmpty()) Green.copy(alpha = 0.5f) else CardBorder),
-                    modifier = Modifier.fillMaxWidth().height(44.dp)
+                    modifier = Modifier.fillMaxWidth().height(36.dp)
                 ) {
                     Row(
                         modifier = Modifier
                             .fillMaxSize()
-                            .padding(horizontal = 10.dp),
+                            .padding(horizontal = 9.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Icon(
                             Icons.Default.Search,
                             contentDescription = null,
                             tint = if (searchQuery.isNotEmpty()) Green else Dim,
-                            modifier = Modifier.size(17.dp)
+                            modifier = Modifier.size(15.dp)
                         )
                         Box(
                             modifier = Modifier.weight(1f),
@@ -4036,9 +4357,9 @@ fun ScheduleAppSelectorDialog(
                         ) {
                             if (searchQuery.isEmpty()) {
                                 Text(
-                                    text = "Search apps or packages...",
+                                    text = "Search apps...",
                                     color = Dim,
-                                    fontSize = 12.sp,
+                                    fontSize = 11.sp,
                                     maxLines = 1
                                 )
                             }
@@ -4048,7 +4369,7 @@ fun ScheduleAppSelectorDialog(
                                 singleLine = true,
                                 textStyle = TextStyle(
                                     color = OnBg,
-                                    fontSize = 12.5.sp,
+                                    fontSize = 11.5.sp,
                                     fontWeight = FontWeight.Medium
                                 ),
                                 cursorBrush = SolidColor(Green),
@@ -4058,32 +4379,31 @@ fun ScheduleAppSelectorDialog(
                         if (searchQuery.isNotEmpty()) {
                             IconButton(
                                 onClick = { searchQuery = "" },
-                                modifier = Modifier.size(22.dp)
+                                modifier = Modifier.size(20.dp)
                             ) {
-                                Icon(Icons.Default.Close, null, tint = Dim, modifier = Modifier.size(15.dp))
+                                Icon(Icons.Default.Close, null, tint = Dim, modifier = Modifier.size(13.dp))
                             }
                         }
                     }
                 }
 
-                // Quick Selection Controls (Select All / Deselect All)
+                // Quick Selection Controls
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = if (searchQuery.isNotEmpty()) "${filteredApps.size} matching" else "${allApps.size} total apps",
+                        text = if (searchQuery.isNotEmpty()) "${filteredApps.size} matching" else "${allApps.size} apps",
                         color = Dim,
-                        fontSize = 11.sp,
+                        fontSize = 10.sp,
                         fontWeight = FontWeight.Medium
                     )
 
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         Surface(
-                            shape = RoundedCornerShape(6.dp),
-                            color = Green.copy(alpha = 0.12f),
-                            border = BorderStroke(1.dp, Green.copy(alpha = 0.3f)),
+                            shape = RoundedCornerShape(7.dp),
+                            color = ncIconTintBg(Green, tcSel.isDark),
                             modifier = Modifier.clickable {
                                 val next = selectedPkgs.toMutableSet()
                                 filteredApps.forEach { next.add(it.packageName) }
@@ -4091,18 +4411,17 @@ fun ScheduleAppSelectorDialog(
                             }
                         ) {
                             Text(
-                                text = "Select All",
+                                text = "All",
                                 color = Green,
-                                fontSize = 10.5.sp,
+                                fontSize = 10.sp,
                                 fontWeight = FontWeight.Bold,
-                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.5.dp)
                             )
                         }
 
                         Surface(
-                            shape = RoundedCornerShape(6.dp),
-                            color = Red.copy(alpha = 0.12f),
-                            border = BorderStroke(1.dp, Red.copy(alpha = 0.3f)),
+                            shape = RoundedCornerShape(7.dp),
+                            color = ncIconTintBg(Red, tcSel.isDark),
                             modifier = Modifier.clickable {
                                 val next = selectedPkgs.toMutableSet()
                                 filteredApps.forEach { next.remove(it.packageName) }
@@ -4110,141 +4429,146 @@ fun ScheduleAppSelectorDialog(
                             }
                         ) {
                             Text(
-                                text = "Clear All",
+                                text = "Clear",
                                 color = Red,
-                                fontSize = 10.5.sp,
+                                fontSize = 10.sp,
                                 fontWeight = FontWeight.Bold,
-                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.5.dp)
                             )
                         }
                     }
                 }
 
-                // Scrollable App List with checkboxes
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = Surf2,
-                    border = BorderStroke(1.dp, CardBorder),
+                // Scrollable App List
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(max = 280.dp)
+                        .heightIn(max = 230.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(BG)
+                        .border(1.dp, Div, RoundedCornerShape(10.dp))
                 ) {
                     if (filteredApps.isEmpty()) {
                         Box(
-                            modifier = Modifier.fillMaxWidth().padding(24.dp),
+                            modifier = Modifier.fillMaxWidth().padding(20.dp),
                             contentAlignment = Alignment.Center
                         ) {
-                            Text("No apps matching search", color = Dim, fontSize = 12.sp)
+                            Text("No matching apps", color = Dim, fontSize = 11.sp)
                         }
                     } else {
                         LazyColumn(
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 4.dp),
-                            verticalArrangement = Arrangement.spacedBy(3.dp)
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 5.dp, vertical = 4.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
                             items(filteredApps, key = { it.packageName }) { app ->
                                 val isSelected = selectedPkgs.contains(app.packageName)
-                                Surface(
-                                    shape = RoundedCornerShape(8.dp),
-                                    color = if (isSelected) Green.copy(alpha = 0.10f) else Color.Transparent,
-                                    border = BorderStroke(1.dp, if (isSelected) Green.copy(alpha = 0.35f) else Color.Transparent),
+                                Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(if (isSelected) Green.copy(alpha = 0.11f) else Color.Transparent)
                                         .clickable {
                                             val next = selectedPkgs.toMutableSet()
                                             if (isSelected) next.remove(app.packageName) else next.add(app.packageName)
                                             selectedPkgs = next
                                         }
+                                        .padding(horizontal = 7.dp, vertical = 5.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(7.dp)
                                 ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        if (app.iconBitmap != null) {
-                                            Image(
-                                                bitmap = app.iconBitmap,
-                                                contentDescription = null,
-                                                modifier = Modifier.size(24.dp).clip(CircleShape)
-                                            )
-                                        } else {
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(24.dp)
-                                                    .clip(CircleShape)
-                                                    .background(Surf),
-                                                contentAlignment = Alignment.Center
-                                            ) {
-                                                Text(app.appName.take(1), color = Green, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                                            }
+                                    if (app.iconBitmap != null) {
+                                        Image(
+                                            bitmap = app.iconBitmap,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(22.dp).clip(CircleShape)
+                                        )
+                                    } else {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(22.dp)
+                                                .clip(CircleShape)
+                                                .background(Surf2),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(app.appName.take(1), color = Green, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                                         }
+                                    }
 
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text(
-                                                text = app.appName,
-                                                color = OnBg,
-                                                fontSize = 12.sp,
-                                                fontWeight = FontWeight.SemiBold,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                            Text(
-                                                text = app.packageName,
-                                                color = Dim,
-                                                fontSize = 9.sp,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                        }
-
-                                        Checkbox(
-                                            checked = isSelected,
-                                            onCheckedChange = { checked ->
-                                                val next = selectedPkgs.toMutableSet()
-                                                if (checked) next.add(app.packageName) else next.remove(app.packageName)
-                                                selectedPkgs = next
-                                            },
-                                            colors = CheckboxDefaults.colors(
-                                                checkedColor = Green,
-                                                uncheckedColor = CardBorder,
-                                                checkmarkColor = OnGreen
-                                            ),
-                                            modifier = Modifier.size(22.dp)
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = app.appName,
+                                            color = OnBg,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = app.packageName,
+                                            color = Dim,
+                                            fontSize = 8.5.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
                                         )
                                     }
+
+                                    Checkbox(
+                                        checked = isSelected,
+                                        onCheckedChange = { checked ->
+                                            val next = selectedPkgs.toMutableSet()
+                                            if (checked) next.add(app.packageName) else next.remove(app.packageName)
+                                            selectedPkgs = next
+                                        },
+                                        colors = CheckboxDefaults.colors(
+                                            checkedColor = Green,
+                                            uncheckedColor = CardBorder,
+                                            checkmarkColor = OnGreen
+                                        ),
+                                        modifier = Modifier.size(20.dp)
+                                    )
                                 }
                             }
                         }
                     }
                 }
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = {
-                    onConfirm(selectedPkgs)
-                    onDismiss()
-                },
-                shape = RoundedCornerShape(14.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = Green),
-                modifier = Modifier.fillMaxWidth().height(44.dp)
-            ) {
-                Text(
-                    text = "Done (${selectedPkgs.size} Selected)",
-                    color = OnGreen,
-                    fontSize = 13.5.sp,
-                    fontWeight = FontWeight.Bold
-                )
-            }
-        },
-        dismissButton = {
-            TextButton(
-                onClick = onDismiss,
-                modifier = Modifier.fillMaxWidth().height(36.dp)
-            ) {
-                Text("Cancel", color = Dim, fontSize = 12.5.sp)
+
+                Spacer(Modifier.height(2.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(7.dp)
+                ) {
+                    Button(
+                        onClick = onDismiss,
+                        colors = ButtonDefaults.buttonColors(containerColor = Surf2, contentColor = Dim),
+                        border = BorderStroke(1.dp, CardBorder),
+                        shape = RoundedCornerShape(9.dp),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                        modifier = Modifier.weight(1f).height(32.dp)
+                    ) {
+                        Text("Cancel", fontSize = 11.5.sp, maxLines = 1)
+                    }
+                    Button(
+                        onClick = {
+                            onConfirm(selectedPkgs)
+                            onDismiss()
+                        },
+                        shape = RoundedCornerShape(9.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = Green, contentColor = OnGreen),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                        modifier = Modifier.weight(1.25f).height(32.dp)
+                    ) {
+                        Text(
+                            text = "Done (${selectedPkgs.size})",
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1
+                        )
+                    }
+                }
             }
         }
-    )
+    }
 }
 
 @Composable
@@ -4266,546 +4590,445 @@ fun AddCustomScheduleDialog(
     var selectedPkgs by remember { mutableStateOf<Set<String>>(emptySet()) }
     var showAppSelector by remember { mutableStateOf(false) }
 
-    AlertDialog(
+    val tcSched = LocalThemeColors.current
+
+    Dialog(
         onDismissRequest = onDismiss,
-        containerColor = Surf,
-        tonalElevation = 0.dp,
-        shape = RoundedCornerShape(24.dp),
-        title = {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Box(
+            modifier = Modifier
+                .padding(horizontal = 24.dp)
+                .widthIn(max = 248.dp)
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(18.dp))
+                .background(Surf)
+                .border(1.dp, CardBorder, RoundedCornerShape(18.dp))
+                .padding(14.dp)
+        ) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
                 Box(
                     modifier = Modifier
                         .size(34.dp)
-                        .background(Green.copy(alpha = 0.12f), CircleShape)
-                        .border(1.dp, Green.copy(alpha = 0.3f), CircleShape),
+                        .clip(CircleShape)
+                        .background(ncIconTintBg(Green, tcSched.isDark))
+                        .border(1.dp, Green.copy(alpha = 0.45f), CircleShape),
                     contentAlignment = Alignment.Center
                 ) {
-                    Icon(Icons.Default.Schedule, null, tint = Green, modifier = Modifier.size(18.dp))
+                    Icon(Icons.Default.Schedule, null, tint = Green, modifier = Modifier.size(16.dp))
                 }
-                Text("Add Custom Schedule", color = OnBg, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-            }
-        },
-        text = {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                // Schedule Title Input Box (High Visibility with Surf2 container and CardBorder)
-                OutlinedTextField(
-                    value = title,
-                    onValueChange = { title = it },
-                    placeholder = { Text("Timer name (e.g. Sleep Mode)", color = Dim, fontSize = 12.sp) },
-                    singleLine = true,
-                    shape = RoundedCornerShape(10.dp),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = Green,
-                        unfocusedBorderColor = CardBorder,
-                        focusedContainerColor = Surf2,
-                        unfocusedContainerColor = Surf2,
-                        focusedTextColor = OnBg,
-                        unfocusedTextColor = OnBg
-                    ),
-                    modifier = Modifier.fillMaxWidth()
-                )
 
-                // Quick Name Suggestion Chips (All 4 chips have EXACT SAME SIZE, no line wrapping!)
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                Spacer(Modifier.height(7.dp))
+
+                Text("New Schedule", color = OnBg, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+
+                Spacer(Modifier.height(9.dp))
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 360.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(7.dp)
                 ) {
-                    val presets = listOf("Gaming", "Study", "Workout", "Night")
-                    presets.forEach { suggestion ->
-                        val isSelected = title == suggestion
-                        Surface(
-                            shape = RoundedCornerShape(8.dp),
-                            color = if (isSelected) Green.copy(alpha = 0.15f) else Surf2,
-                            border = BorderStroke(1.dp, if (isSelected) Green.copy(alpha = 0.6f) else CardBorder),
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(30.dp)
-                                .clickable { title = suggestion }
-                        ) {
+                    // Schedule Title Input
+                    OutlinedTextField(
+                        value = title,
+                        onValueChange = { title = it },
+                        placeholder = { Text("Timer name (e.g. Sleep)", color = Dim, fontSize = 11.sp) },
+                        singleLine = true,
+                        textStyle = TextStyle(color = OnBg, fontSize = 12.sp, fontWeight = FontWeight.Medium),
+                        shape = RoundedCornerShape(9.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = Green,
+                            unfocusedBorderColor = CardBorder,
+                            focusedContainerColor = Surf2,
+                            unfocusedContainerColor = Surf2,
+                            focusedTextColor = OnBg,
+                            unfocusedTextColor = OnBg
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    // Quick Name Suggestion Chips
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        val presets = listOf("Game", "Study", "Work", "Night")
+                        presets.forEach { suggestion ->
+                            val isSelected = title == suggestion
                             Box(
-                                modifier = Modifier.fillMaxSize(),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(26.dp)
+                                    .clip(RoundedCornerShape(7.dp))
+                                    .background(if (isSelected) ncIconTintBg(Green, tcSched.isDark) else Surf2)
+                                    .border(1.dp, if (isSelected) Green.copy(alpha = 0.55f) else CardBorder, RoundedCornerShape(7.dp))
+                                    .clickable { title = suggestion },
                                 contentAlignment = Alignment.Center
                             ) {
                                 Text(
                                     text = suggestion,
                                     color = if (isSelected) Green else OnBg,
-                                    fontSize = 10.5.sp,
+                                    fontSize = 10.sp,
                                     fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    textAlign = TextAlign.Center
-                                )
-                            }
-                        }
-                    }
-                }
-
-                Text("TIME RANGE", color = Dim, fontSize = 9.5.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.5.sp)
-
-                // Unified 12-Hour Time Range Card with crisp 1dp border
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = Surf2,
-                    border = BorderStroke(1.dp, CardBorder),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        // ── START TIME ROW ──
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(7.dp)
-                                        .clip(CircleShape)
-                                        .background(Green)
-                                )
-                                Text("START", color = Green, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.5.sp)
-                            }
-
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                // Time Input Box [ HH : MM ]
-                                Surface(
-                                    shape = RoundedCornerShape(8.dp),
-                                    color = Surf,
-                                    border = BorderStroke(1.5.dp, CardBorder)
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        BasicTextField(
-                                            value = startHourStr,
-                                            onValueChange = { input ->
-                                                startHourStr = input.filter { it.isDigit() }.take(2)
-                                            },
-                                            singleLine = true,
-                                            textStyle = TextStyle(
-                                                color = OnBg,
-                                                fontSize = 15.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                textAlign = TextAlign.Center
-                                            ),
-                                            keyboardOptions = KeyboardOptions(
-                                                keyboardType = KeyboardType.Number,
-                                                imeAction = ImeAction.Next
-                                            ),
-                                            cursorBrush = SolidColor(Green),
-                                            modifier = Modifier.width(26.dp)
-                                        )
-                                        Text(":", color = Green, fontSize = 15.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 1.dp))
-                                        BasicTextField(
-                                            value = startMinStr,
-                                            onValueChange = { input ->
-                                                startMinStr = input.filter { it.isDigit() }.take(2)
-                                            },
-                                            singleLine = true,
-                                            textStyle = TextStyle(
-                                                color = OnBg,
-                                                fontSize = 15.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                textAlign = TextAlign.Center
-                                            ),
-                                            keyboardOptions = KeyboardOptions(
-                                                keyboardType = KeyboardType.Number,
-                                                imeAction = ImeAction.Next
-                                            ),
-                                            cursorBrush = SolidColor(Green),
-                                            modifier = Modifier.width(26.dp)
-                                        )
-                                    }
-                                }
-
-                                // AM/PM Toggle Pill
-                                Surface(
-                                    shape = RoundedCornerShape(8.dp),
-                                    color = Surf,
-                                    border = BorderStroke(1.5.dp, CardBorder)
-                                ) {
-                                    Row(modifier = Modifier.padding(2.dp)) {
-                                        Box(
-                                            modifier = Modifier
-                                                .clip(RoundedCornerShape(6.dp))
-                                                .background(if (startAmPm == "AM") Green else Color.Transparent)
-                                                .clickable { startAmPm = "AM" }
-                                                .padding(horizontal = 7.dp, vertical = 3.dp),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            Text("AM", color = if (startAmPm == "AM") OnGreen else Dim, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                                        }
-                                        Box(
-                                            modifier = Modifier
-                                                .clip(RoundedCornerShape(6.dp))
-                                                .background(if (startAmPm == "PM") Green else Color.Transparent)
-                                                .clickable { startAmPm = "PM" }
-                                                .padding(horizontal = 7.dp, vertical = 3.dp),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            Text("PM", color = if (startAmPm == "PM") OnGreen else Dim, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        HorizontalDivider(color = CardBorder, thickness = 1.dp)
-
-                        // ── END TIME ROW ──
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(7.dp)
-                                        .clip(CircleShape)
-                                        .background(Yellow)
-                                )
-                                Text("END", color = Yellow, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.5.sp)
-                            }
-
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                // Time Input Box [ HH : MM ]
-                                Surface(
-                                    shape = RoundedCornerShape(8.dp),
-                                    color = Surf,
-                                    border = BorderStroke(1.5.dp, CardBorder)
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        BasicTextField(
-                                            value = endHourStr,
-                                            onValueChange = { input ->
-                                                endHourStr = input.filter { it.isDigit() }.take(2)
-                                            },
-                                            singleLine = true,
-                                            textStyle = TextStyle(
-                                                color = OnBg,
-                                                fontSize = 15.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                textAlign = TextAlign.Center
-                                            ),
-                                            keyboardOptions = KeyboardOptions(
-                                                keyboardType = KeyboardType.Number,
-                                                imeAction = ImeAction.Next
-                                            ),
-                                            cursorBrush = SolidColor(Yellow),
-                                            modifier = Modifier.width(26.dp)
-                                        )
-                                        Text(":", color = Yellow, fontSize = 15.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 1.dp))
-                                        BasicTextField(
-                                            value = endMinStr,
-                                            onValueChange = { input ->
-                                                endMinStr = input.filter { it.isDigit() }.take(2)
-                                            },
-                                            singleLine = true,
-                                            textStyle = TextStyle(
-                                                color = OnBg,
-                                                fontSize = 15.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                textAlign = TextAlign.Center
-                                            ),
-                                            keyboardOptions = KeyboardOptions(
-                                                keyboardType = KeyboardType.Number,
-                                                imeAction = ImeAction.Done
-                                            ),
-                                            cursorBrush = SolidColor(Yellow),
-                                            modifier = Modifier.width(26.dp)
-                                        )
-                                    }
-                                }
-
-                                // AM/PM Toggle Pill
-                                Surface(
-                                    shape = RoundedCornerShape(8.dp),
-                                    color = Surf,
-                                    border = BorderStroke(1.5.dp, CardBorder)
-                                ) {
-                                    val onYellow = if (LocalThemeColors.current.isDark) Color(0xFF261800) else Color.White
-                                    Row(modifier = Modifier.padding(2.dp)) {
-                                        Box(
-                                            modifier = Modifier
-                                                .clip(RoundedCornerShape(6.dp))
-                                                .background(if (endAmPm == "AM") Yellow else Color.Transparent)
-                                                .clickable { endAmPm = "AM" }
-                                                .padding(horizontal = 7.dp, vertical = 3.dp),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            Text("AM", color = if (endAmPm == "AM") onYellow else Dim, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                                        }
-                                        Box(
-                                            modifier = Modifier
-                                                .clip(RoundedCornerShape(6.dp))
-                                                .background(if (endAmPm == "PM") Yellow else Color.Transparent)
-                                                .clickable { endAmPm = "PM" }
-                                                .padding(horizontal = 7.dp, vertical = 3.dp),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            Text("PM", color = if (endAmPm == "PM") onYellow else Dim, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-
-                // Repeat Days (Compact 28.dp circles)
-                Text("REPEAT DAYS", color = Dim, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.5.sp)
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    val days = listOf(
-                        "M" to java.util.Calendar.MONDAY,
-                        "T" to java.util.Calendar.TUESDAY,
-                        "W" to java.util.Calendar.WEDNESDAY,
-                        "T" to java.util.Calendar.THURSDAY,
-                        "F" to java.util.Calendar.FRIDAY,
-                        "S" to java.util.Calendar.SATURDAY,
-                        "S" to java.util.Calendar.SUNDAY
-                    )
-                    days.forEach { (label, calDay) ->
-                        val isSel = selectedDays.contains(calDay)
-                        Box(
-                            modifier = Modifier
-                                .size(26.dp)
-                                .clip(CircleShape)
-                                .background(if (isSel) Green else Surf)
-                                .border(1.2.dp, if (isSel) Green else CardBorder, CircleShape)
-                                .clickable {
-                                    val next = selectedDays.toMutableSet()
-                                    if (isSel) {
-                                        if (next.size > 1) next.remove(calDay)
-                                    } else {
-                                        next.add(calDay)
-                                    }
-                                    selectedDays = next
-                                },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = label,
-                                color = if (isSel) OnGreen else Dim,
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                    }
-                }
-
-                // Firewall Policy Selection
-                Text("FIREWALL MODE", color = Dim, fontSize = 9.5.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.5.sp)
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    // Total Blackout
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = if (isolationMode == AppIsolationMode.TOTAL_BLACKOUT) Red.copy(alpha = 0.18f) else Surf2,
-                        border = BorderStroke(1.2.dp, if (isolationMode == AppIsolationMode.TOTAL_BLACKOUT) Red else CardBorder),
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(36.dp)
-                            .clickable {
-                                isolationMode = AppIsolationMode.TOTAL_BLACKOUT
-                            }
-                    ) {
-                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                                Icon(Icons.Default.Block, null, tint = if (isolationMode == AppIsolationMode.TOTAL_BLACKOUT) Red else Dim, modifier = Modifier.size(14.dp))
-                                Text("Blackout", color = if (isolationMode == AppIsolationMode.TOTAL_BLACKOUT) Red else OnBg, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                            }
-                        }
-                    }
-
-                    // Smart Shield
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = if (isolationMode == AppIsolationMode.SMART_SHIELD) Yellow.copy(alpha = 0.18f) else Surf2,
-                        border = BorderStroke(1.2.dp, if (isolationMode == AppIsolationMode.SMART_SHIELD) Yellow else CardBorder),
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(36.dp)
-                            .clickable {
-                                isolationMode = AppIsolationMode.SMART_SHIELD
-                            }
-                    ) {
-                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                                Icon(Icons.Default.Shield, null, tint = if (isolationMode == AppIsolationMode.SMART_SHIELD) Yellow else Dim, modifier = Modifier.size(14.dp))
-                                Text("Smart Shield", color = if (isolationMode == AppIsolationMode.SMART_SHIELD) Yellow else OnBg, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                            }
-                        }
-                    }
-                }
-
-                // Target Apps Configuration (Independent from Firewall)
-                Text("TARGET APPS", color = Dim, fontSize = 9.5.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.5.sp)
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = Surf2,
-                    border = BorderStroke(1.dp, if (selectedPkgs.isNotEmpty()) Green.copy(alpha = 0.4f) else CardBorder),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { showAppSelector = true }
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Row(
-                            modifier = Modifier.weight(1f).padding(end = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(9.dp)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(32.dp)
-                                    .clip(CircleShape)
-                                    .background(if (selectedPkgs.isNotEmpty()) Green.copy(alpha = 0.15f) else Surf)
-                                    .border(1.dp, if (selectedPkgs.isNotEmpty()) Green.copy(alpha = 0.35f) else CardBorder, CircleShape),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    Icons.Default.Apps,
-                                    null,
-                                    tint = if (selectedPkgs.isNotEmpty()) Green else Dim,
-                                    modifier = Modifier.size(17.dp)
-                                )
-                            }
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = if (selectedPkgs.isEmpty()) "Target Apps" else "${selectedPkgs.size} Apps Selected",
-                                    color = OnBg,
-                                    fontSize = 12.5.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    text = if (selectedPkgs.isEmpty()) "Tap to choose apps" else "Configured for schedule",
-                                    color = if (selectedPkgs.isNotEmpty()) Green else Dim,
-                                    fontSize = 10.5.sp,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-
-                        Surface(
-                            shape = RoundedCornerShape(8.dp),
-                            color = Green.copy(alpha = 0.12f),
-                            border = BorderStroke(1.dp, Green.copy(alpha = 0.35f))
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                Icon(
-                                    Icons.Default.Add,
-                                    contentDescription = null,
-                                    tint = Green,
-                                    modifier = Modifier.size(12.dp)
-                                )
-                                Text(
-                                    text = if (selectedPkgs.isEmpty()) "Select Apps" else "Edit (${selectedPkgs.size})",
-                                    color = Green,
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Bold,
                                     maxLines = 1,
                                     softWrap = false
                                 )
                             }
                         }
                     }
+
+                    Text("TIME RANGE", color = Dim, fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.6.sp)
+
+                    // Compact 12-Hour Time Range Card
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = BG,
+                        border = BorderStroke(1.dp, CardBorder),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
+                            verticalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            // START TIME ROW
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    Box(modifier = Modifier.size(6.dp).clip(CircleShape).background(Green))
+                                    Text("START", color = Green, fontSize = 9.5.sp, fontWeight = FontWeight.Bold)
+                                }
+
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    Surface(
+                                        shape = RoundedCornerShape(7.dp),
+                                        color = Surf,
+                                        border = BorderStroke(1.dp, CardBorder)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.5.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            BasicTextField(
+                                                value = startHourStr,
+                                                onValueChange = { startHourStr = it.filter { c -> c.isDigit() }.take(2) },
+                                                singleLine = true,
+                                                textStyle = TextStyle(color = OnBg, fontSize = 13.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center),
+                                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Next),
+                                                cursorBrush = SolidColor(Green),
+                                                modifier = Modifier.width(22.dp)
+                                            )
+                                            Text(":", color = Green, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                            BasicTextField(
+                                                value = startMinStr,
+                                                onValueChange = { startMinStr = it.filter { c -> c.isDigit() }.take(2) },
+                                                singleLine = true,
+                                                textStyle = TextStyle(color = OnBg, fontSize = 13.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center),
+                                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Next),
+                                                cursorBrush = SolidColor(Green),
+                                                modifier = Modifier.width(22.dp)
+                                            )
+                                        }
+                                    }
+
+                                    Surface(
+                                        shape = RoundedCornerShape(7.dp),
+                                        color = Surf,
+                                        border = BorderStroke(1.dp, CardBorder)
+                                    ) {
+                                        Row(modifier = Modifier.padding(2.dp)) {
+                                            listOf("AM", "PM").forEach { period ->
+                                                Box(
+                                                    modifier = Modifier
+                                                        .clip(RoundedCornerShape(5.dp))
+                                                        .background(if (startAmPm == period) Green else Color.Transparent)
+                                                        .clickable { startAmPm = period }
+                                                        .padding(horizontal = 5.5.dp, vertical = 2.5.dp),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    Text(period, color = if (startAmPm == period) OnGreen else Dim, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            HorizontalDivider(color = Div, thickness = 0.8.dp)
+
+                            // END TIME ROW
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    Box(modifier = Modifier.size(6.dp).clip(CircleShape).background(Yellow))
+                                    Text("END", color = Yellow, fontSize = 9.5.sp, fontWeight = FontWeight.Bold)
+                                }
+
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    Surface(
+                                        shape = RoundedCornerShape(7.dp),
+                                        color = Surf,
+                                        border = BorderStroke(1.dp, CardBorder)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.5.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            BasicTextField(
+                                                value = endHourStr,
+                                                onValueChange = { endHourStr = it.filter { c -> c.isDigit() }.take(2) },
+                                                singleLine = true,
+                                                textStyle = TextStyle(color = OnBg, fontSize = 13.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center),
+                                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Next),
+                                                cursorBrush = SolidColor(Yellow),
+                                                modifier = Modifier.width(22.dp)
+                                            )
+                                            Text(":", color = Yellow, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                            BasicTextField(
+                                                value = endMinStr,
+                                                onValueChange = { endMinStr = it.filter { c -> c.isDigit() }.take(2) },
+                                                singleLine = true,
+                                                textStyle = TextStyle(color = OnBg, fontSize = 13.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center),
+                                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
+                                                cursorBrush = SolidColor(Yellow),
+                                                modifier = Modifier.width(22.dp)
+                                            )
+                                        }
+                                    }
+
+                                    Surface(
+                                        shape = RoundedCornerShape(7.dp),
+                                        color = Surf,
+                                        border = BorderStroke(1.dp, CardBorder)
+                                    ) {
+                                        val onYellow = ncReadableOn(Yellow)
+                                        Row(modifier = Modifier.padding(2.dp)) {
+                                            listOf("AM", "PM").forEach { period ->
+                                                Box(
+                                                    modifier = Modifier
+                                                        .clip(RoundedCornerShape(5.dp))
+                                                        .background(if (endAmPm == period) Yellow else Color.Transparent)
+                                                        .clickable { endAmPm = period }
+                                                        .padding(horizontal = 5.5.dp, vertical = 2.5.dp),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    Text(period, color = if (endAmPm == period) onYellow else Dim, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Repeat Days (Compact 24.dp circles)
+                    Text("REPEAT DAYS", color = Dim, fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.6.sp)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        val days = listOf(
+                            "M" to java.util.Calendar.MONDAY,
+                            "T" to java.util.Calendar.TUESDAY,
+                            "W" to java.util.Calendar.WEDNESDAY,
+                            "T" to java.util.Calendar.THURSDAY,
+                            "F" to java.util.Calendar.FRIDAY,
+                            "S" to java.util.Calendar.SATURDAY,
+                            "S" to java.util.Calendar.SUNDAY
+                        )
+                        days.forEach { (label, calDay) ->
+                            val isSel = selectedDays.contains(calDay)
+                            Box(
+                                modifier = Modifier
+                                    .size(24.dp)
+                                    .clip(CircleShape)
+                                    .background(if (isSel) Green else Surf2)
+                                    .border(1.dp, if (isSel) Green else CardBorder, CircleShape)
+                                    .clickable {
+                                        val next = selectedDays.toMutableSet()
+                                        if (isSel) {
+                                            if (next.size > 1) next.remove(calDay)
+                                        } else {
+                                            next.add(calDay)
+                                        }
+                                        selectedDays = next
+                                    },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = label,
+                                    color = if (isSel) OnGreen else Dim,
+                                    fontSize = 9.5.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    }
+
+                    // Firewall Mode Selection
+                    Text("MODE", color = Dim, fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.6.sp)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(30.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(if (isolationMode == AppIsolationMode.TOTAL_BLACKOUT) ncIconTintBg(Red, tcSched.isDark) else Surf2)
+                                .border(1.dp, if (isolationMode == AppIsolationMode.TOTAL_BLACKOUT) Red else CardBorder, RoundedCornerShape(8.dp))
+                                .clickable { isolationMode = AppIsolationMode.TOTAL_BLACKOUT },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Icon(Icons.Default.Block, null, tint = if (isolationMode == AppIsolationMode.TOTAL_BLACKOUT) Red else Dim, modifier = Modifier.size(12.dp))
+                                Text("Blackout", color = if (isolationMode == AppIsolationMode.TOTAL_BLACKOUT) Red else OnBg, fontSize = 10.5.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                            }
+                        }
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(30.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(if (isolationMode == AppIsolationMode.SMART_SHIELD) ncIconTintBg(Yellow, tcSched.isDark) else Surf2)
+                                .border(1.dp, if (isolationMode == AppIsolationMode.SMART_SHIELD) Yellow else CardBorder, RoundedCornerShape(8.dp))
+                                .clickable { isolationMode = AppIsolationMode.SMART_SHIELD },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Icon(Icons.Default.Shield, null, tint = if (isolationMode == AppIsolationMode.SMART_SHIELD) Yellow else Dim, modifier = Modifier.size(12.dp))
+                                Text("Shield", color = if (isolationMode == AppIsolationMode.SMART_SHIELD) Yellow else OnBg, fontSize = 10.5.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                            }
+                        }
+                    }
+
+                    // Target Apps Row
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(Surf2)
+                            .border(1.dp, if (selectedPkgs.isNotEmpty()) Green.copy(alpha = 0.45f) else CardBorder, RoundedCornerShape(10.dp))
+                            .clickable { showAppSelector = true }
+                            .padding(horizontal = 9.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            modifier = Modifier.weight(1f),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(7.dp)
+                        ) {
+                            Icon(
+                                Icons.Default.Apps,
+                                null,
+                                tint = if (selectedPkgs.isNotEmpty()) Green else Dim,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Text(
+                                text = if (selectedPkgs.isEmpty()) "Target Apps" else "${selectedPkgs.size} Apps",
+                                color = OnBg,
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1
+                            )
+                        }
+                        Text(
+                            text = if (selectedPkgs.isEmpty()) "Select" else "Edit",
+                            color = Green,
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+
+                Spacer(Modifier.height(12.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(7.dp)
+                ) {
+                    Button(
+                        onClick = onDismiss,
+                        colors = ButtonDefaults.buttonColors(containerColor = Surf2, contentColor = Dim),
+                        border = BorderStroke(1.dp, CardBorder),
+                        shape = RoundedCornerShape(9.dp),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                        modifier = Modifier.weight(1f).height(32.dp)
+                    ) {
+                        Text("Cancel", fontSize = 11.5.sp, maxLines = 1)
+                    }
+                    Button(
+                        onClick = {
+                            val finalTitle = if (title.isNotBlank()) title.trim() else "Custom Schedule"
+                            val sh = (startHourStr.toIntOrNull() ?: 10).coerceIn(1, 12)
+                            val sm = (startMinStr.toIntOrNull() ?: 0).coerceIn(0, 59)
+                            val eh = (endHourStr.toIntOrNull() ?: 7).coerceIn(1, 12)
+                            val em = (endMinStr.toIntOrNull() ?: 0).coerceIn(0, 59)
+
+                            val finalStartHour = when {
+                                startAmPm == "AM" && sh == 12 -> 0
+                                startAmPm == "AM" -> sh
+                                startAmPm == "PM" && sh == 12 -> 12
+                                else -> sh + 12
+                            }
+                            val finalEndHour = when {
+                                endAmPm == "AM" && eh == 12 -> 0
+                                endAmPm == "AM" -> eh
+                                endAmPm == "PM" && eh == 12 -> 12
+                                else -> eh + 12
+                            }
+
+                            val newSched = FirewallSchedule(
+                                id = "sched_" + System.currentTimeMillis(),
+                                title = finalTitle,
+                                startHour = finalStartHour,
+                                startMinute = sm,
+                                endHour = finalEndHour,
+                                endMinute = em,
+                                daysOfWeek = selectedDays,
+                                mode = isolationMode,
+                                targetPackages = selectedPkgs,
+                                isEnabled = true
+                            )
+                            onSave(newSched)
+                        },
+                        shape = RoundedCornerShape(9.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = Green, contentColor = OnGreen),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                        modifier = Modifier.weight(1.15f).height(32.dp)
+                    ) {
+                        Text("Save", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                    }
                 }
             }
-        },
-        confirmButton = {
-            Button(
-                onClick = {
-                    val finalTitle = if (title.isNotBlank()) title.trim() else "Custom Schedule"
-                    val sh = (startHourStr.toIntOrNull() ?: 10).coerceIn(1, 12)
-                    val sm = (startMinStr.toIntOrNull() ?: 0).coerceIn(0, 59)
-                    val eh = (endHourStr.toIntOrNull() ?: 7).coerceIn(1, 12)
-                    val em = (endMinStr.toIntOrNull() ?: 0).coerceIn(0, 59)
-
-                    val finalStartHour = when {
-                        startAmPm == "AM" && sh == 12 -> 0
-                        startAmPm == "AM" -> sh
-                        startAmPm == "PM" && sh == 12 -> 12
-                        else -> sh + 12
-                    }
-                    val finalEndHour = when {
-                        endAmPm == "AM" && eh == 12 -> 0
-                        endAmPm == "AM" -> eh
-                        endAmPm == "PM" && eh == 12 -> 12
-                        else -> eh + 12
-                    }
-
-                    val newSched = FirewallSchedule(
-                        id = "sched_" + System.currentTimeMillis(),
-                        title = finalTitle,
-                        startHour = finalStartHour,
-                        startMinute = sm,
-                        endHour = finalEndHour,
-                        endMinute = em,
-                        daysOfWeek = selectedDays,
-                        mode = isolationMode,
-                        targetPackages = selectedPkgs,
-                        isEnabled = true
-                    )
-                    onSave(newSched)
-                },
-                shape = RoundedCornerShape(12.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = Green),
-                modifier = Modifier.height(42.dp)
-            ) {
-                Text("Save Schedule", color = OnGreen, fontSize = 13.5.sp, fontWeight = FontWeight.Bold)
-            }
-        },
-        dismissButton = {
-            TextButton(
-                onClick = onDismiss,
-                modifier = Modifier.height(42.dp)
-            ) {
-                Text("Cancel", color = Dim, fontSize = 13.sp)
-            }
         }
-    )
+    }
 
     if (showAppSelector) {
         ScheduleAppSelectorDialog(
@@ -5529,7 +5752,12 @@ fun LogsScreen(logs: List<String>) {
     }
 }
 
-/* ─── Settings Screen ─── */
+/* ─── Settings Screen (Minimal CleanBar Style) ─── */
+private const val NC_GITHUB_REPO_URL = "https://github.com/sachinmandawi/NetCordon"
+private const val NC_GITHUB_ISSUES_URL = "https://github.com/sachinmandawi/NetCordon/issues"
+private const val NC_CLEANBAR_REPO_URL = "https://github.com/sachinmandawi/CleanBar"
+private const val NC_NOTISPOOL_REPO_URL = "https://github.com/sachinmandawi/Notispool"
+
 @Composable
 fun SettingsScreen(
     isDarkMode: Boolean,
@@ -5540,8 +5768,11 @@ fun SettingsScreen(
     onDynamicColorChange: (Boolean) -> Unit = {},
     activeThemeName: String = "NetCordon",
     onOpenThemesGallery: () -> Unit = {},
+    onOpenSchedules: () -> Unit = {},
     onOpenLogs: () -> Unit = {},
+    logs: List<String> = emptyList(),
     logsCount: Int = 0,
+    onClearLogs: () -> Unit = {},
     settingsPage: String = "home",
     onOpenCategory: (String) -> Unit = {},
     settingsListState: LazyListState? = null,
@@ -5554,25 +5785,73 @@ fun SettingsScreen(
     onRepairChain3: () -> Unit = {},
     newAppAlertsEnabled: Boolean = false,
     onNewAppAlertsChange: (Boolean) -> Unit = {},
-    shizukuOk: Boolean, usageOk: Boolean, notifOk: Boolean, batteryOk: Boolean,
+    shizukuOk: Boolean,
+    usageOk: Boolean,
+    notifOk: Boolean,
+    batteryOk: Boolean,
+    exactAlarmOk: Boolean = true,
+    overlayOk: Boolean = true,
     onBoot: (Boolean) -> Unit,
     onBlockNotifs: (Boolean) -> Unit,
     onScreenOffShield: (Boolean) -> Unit,
     onAppLockChange: (Boolean) -> Unit,
     leakAlertsEnabled: Boolean,
     onLeakAlertsChange: (Boolean) -> Unit,
-    onGrantUsage: () -> Unit, onGrantNotif: () -> Unit, onGrantBattery: () -> Unit, onGrantShizuku: () -> Unit,
+    onGrantUsage: () -> Unit,
+    onGrantNotif: () -> Unit,
+    onGrantBattery: () -> Unit,
+    onGrantShizuku: () -> Unit,
+    onGrantExactAlarm: () -> Unit = {},
+    onGrantOverlay: () -> Unit = {},
+    onRestoreDefaults: () -> Unit = {},
     onProfileRestored: () -> Unit = {},
     onShowToast: (String) -> Unit = {}
 ) {
     val ctx = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
+    val tc = LocalThemeColors.current
+    val p = AppThemePalette
+
     var floatingOn by remember { mutableStateOf(PrefsManager.isFloatingSpeedometerEnabled(ctx)) }
     var speedCompact by remember { mutableStateOf(PrefsManager.isSpeedometerCompact(ctx)) }
     var speedAutoHide by remember { mutableStateOf(PrefsManager.isSpeedometerAutoHideLandscape(ctx)) }
-    var overlayGranted by remember { mutableStateOf(Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.canDrawOverlays(ctx)) }
-    var showKeepAliveDialog by remember { mutableStateOf(false) }
+    var overlayGranted by remember { mutableStateOf(hasOverlayPerm(ctx)) }
+    var exactAlarmGranted by remember { mutableStateOf(hasExactAlarmPerm(ctx)) }
     var autoBackupTs by remember { mutableStateOf(PrefsManager.getAutoBackupTimestamp(ctx)) }
+
+    var showKeepAliveDialog by remember { mutableStateOf(false) }
+    var showShizukuTestDialog by remember { mutableStateOf(false) }
+    var shizukuTestMessage by remember { mutableStateOf("") }
+    var shizukuTestSuccess by remember { mutableStateOf(false) }
+    var isTestingShizuku by remember { mutableStateOf(false) }
+
+    var showRestoreDefaultsDialog by remember { mutableStateOf(false) }
+    var showLogsDialog by remember { mutableStateOf(false) }
+    var showBugReportDialog by remember { mutableStateOf(false) }
+    var bugTitle by remember { mutableStateOf("") }
+    var bugDescription by remember { mutableStateOf("") }
+    var includeDeviceInfo by remember { mutableStateOf(true) }
+
+    var isCheckingUpdate by remember { mutableStateOf(false) }
+    var updateDialogState by remember { mutableStateOf<UpdateDialogState>(UpdateDialogState.Hidden) }
+    var updateDownloadJob by remember { mutableStateOf<Job?>(null) }
+
+    val settingsUpdateColors = UpdateDialogColors(
+        isDark = tc.isDark,
+        background = tc.bg,
+        surface = tc.surf,
+        surfaceVariant = tc.surf2,
+        border = tc.cardBorder,
+        text = tc.onBg,
+        muted = tc.dim,
+        accent = tc.green,
+        onAccent = tc.onGreen,
+        success = p.mint,
+        onSuccess = ncReadableOn(p.mint),
+        error = tc.red
+    )
+    val currentAppVersion = remember { BuildConfig.VERSION_NAME.removePrefix("v").removePrefix("V") }
+
     val settingsLifecycle = LocalLifecycleOwner.current
     DisposableEffect(settingsLifecycle) {
         val observer = LifecycleEventObserver { _, event ->
@@ -5580,158 +5859,303 @@ fun SettingsScreen(
                 floatingOn = PrefsManager.isFloatingSpeedometerEnabled(ctx)
                 speedCompact = PrefsManager.isSpeedometerCompact(ctx)
                 speedAutoHide = PrefsManager.isSpeedometerAutoHideLandscape(ctx)
-                overlayGranted = Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.canDrawOverlays(ctx)
+                overlayGranted = hasOverlayPerm(ctx)
+                exactAlarmGranted = hasExactAlarmPerm(ctx)
                 autoBackupTs = PrefsManager.getAutoBackupTimestamp(ctx)
             }
         }
         settingsLifecycle.lifecycle.addObserver(observer)
         onDispose { settingsLifecycle.lifecycle.removeObserver(observer) }
     }
-    val effectiveListState = settingsListState ?: rememberLazyListState()
-    LazyColumn(state = effectiveListState, modifier = Modifier.fillMaxSize().background(if (AppThemeMeta.hasArt) Color.Transparent else BG)) {
 
-        // ── Settings home: category list ──
-        if (settingsPage == "home") {
-            item { Spacer(Modifier.height(12.dp)) }
-            item {
-                SettingsCard {
-                    CategoryRow(
-                        title = "Engine & Permissions",
-                        sublabel = if (shizukuOk) "Shizuku connected" else "Shizuku not connected",
-                        sublabelTint = if (shizukuOk) Dim else Yellow,
-                        icon = Icons.Default.Bolt,
-                        iconTint = Yellow,
-                        onClick = { onOpenCategory("set_engine") }
+    val liveOverlayOk = overlayOk || overlayGranted
+    val liveExactAlarmOk = exactAlarmOk || exactAlarmGranted
+    val grantedPermCount = listOf(shizukuOk, usageOk, notifOk, batteryOk, liveExactAlarmOk, liveOverlayOk).count { it }
+    val allPermsGranted = grantedPermCount == 6
+
+    val runUpdateCheck: () -> Unit = {
+        if (!isCheckingUpdate && updateDialogState !is UpdateDialogState.Downloading) {
+            isCheckingUpdate = true
+            coroutineScope.launch {
+                val res = AppUpdateManager.checkForUpdate(ctx)
+                isCheckingUpdate = false
+                when {
+                    res.isUpdateAvailable -> updateDialogState = UpdateDialogState.Available(
+                        UpdateCardInfo(
+                            latestVersion = res.latestVersion,
+                            downloadUrl = res.downloadUrl,
+                            releaseNotes = res.releaseNotes,
+                            htmlUrl = res.htmlUrl
+                        )
                     )
-                    HorizontalDivider(color = Div)
-                    CategoryRow(
-                        title = "Protection",
-                        sublabel = "Leak alerts · Screen-off shield",
-                        icon = Icons.Default.Security,
-                        iconTint = Green,
-                        onClick = { onOpenCategory("set_protection") }
-                    )
-                    HorizontalDivider(color = Div)
-                    CategoryRow(
-                        title = "Tools & Security",
-                        sublabel = "Speedometer · App Lock · Logs",
-                        icon = Icons.Default.Tune,
-                        iconTint = Blue,
-                        onClick = { onOpenCategory("set_tools") }
-                    )
-                    HorizontalDivider(color = Div)
-                    CategoryRow(
-                        title = "Backup & Restore",
-                        sublabel = "Export · Import · Auto-backup",
-                        icon = Icons.Default.Upload,
-                        iconTint = Yellow,
-                        onClick = { onOpenCategory("set_backup") }
-                    )
-                    HorizontalDivider(color = Div)
-                    CategoryRow(
-                        title = "Appearance",
-                        sublabel = "$activeThemeName · Dark mode",
-                        icon = Icons.Default.ColorLens,
-                        iconTint = Green,
-                        onClick = { onOpenCategory("set_appearance") }
-                    )
-                    HorizontalDivider(color = Div)
-                    CategoryRow(
-                        title = "Donate",
-                        sublabel = "Buy Me a Coffee · UPI · Binance",
-                        drawableRes = R.drawable.ic_buymeacoffee,
-                        onClick = { onOpenCategory("set_donate") }
-                    )
-                    HorizontalDivider(color = Div)
-                    CategoryRow(
-                        title = "About",
-                        sublabel = "Updates · Bug report · Share · GitHub",
-                        icon = Icons.Default.Info,
-                        iconTint = Blue,
-                        onClick = { onOpenCategory("set_about") }
+                    res.noReleasePublished -> onShowToast("No GitHub release published yet (v$currentAppVersion)")
+                    res.errorMessage != null -> onShowToast("Update check failed: ${res.errorMessage}")
+                    else -> onShowToast("NetCordon is up to date")
+                }
+            }
+        }
+    }
+
+    fun startSettingsUpdateDownload(card: UpdateCardInfo) {
+        if (!card.downloadUrl.endsWith(".apk", ignoreCase = true)) {
+            ncOpenUrl(ctx, card.htmlUrl.ifBlank { "https://github.com/sachinmandawi/NetCordon/releases" }, onShowToast)
+            updateDialogState = UpdateDialogState.Hidden
+            return
+        }
+        updateDownloadJob?.cancel()
+        updateDialogState = UpdateDialogState.Downloading(card)
+        updateDownloadJob = coroutineScope.launch {
+            val res = AppUpdateManager.downloadApkWithProgress(ctx, card.downloadUrl) { done, total ->
+                updateDialogState = UpdateDialogState.Downloading(card, done, total)
+            }
+            res.onSuccess { file ->
+                updateDialogState = UpdateDialogState.Ready(card, file)
+            }.onFailure { err ->
+                if (err !is CancellationException) {
+                    updateDialogState = UpdateDialogState.Failed(
+                        card,
+                        err.localizedMessage ?: "Download failed"
                     )
                 }
             }
         }
+    }
 
-        // ── 1. Core Engine & System Permissions ──
-        if (settingsPage == "engine") {
-            item { SecHeader("Shizuku Engine") }
+    val shareAppAction: () -> Unit = {
+        try {
+            val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(Intent.EXTRA_SUBJECT, "NetCordon")
+                putExtra(
+                    Intent.EXTRA_TEXT,
+                    "NetCordon — Free, open-source, rootless Android Firewall powered by Shizuku.\n\n$NC_GITHUB_REPO_URL"
+                )
+            }
+            ctx.startActivity(Intent.createChooser(shareIntent, "Share NetCordon"))
+        } catch (_: Exception) {
+            onShowToast("Unable to share")
         }
-        if (settingsPage == "engine") {
-        item {
-            var showShizukuTestDialog by remember { mutableStateOf(false) }
-            var shizukuTestMessage by remember { mutableStateOf("") }
-            var shizukuTestSuccess by remember { mutableStateOf(false) }
-            var isTestingShizuku by remember { mutableStateOf(false) }
+    }
 
-            SettingsCard {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 14.dp)
-                ) {
+    // ── Shared Dialogs (rendered outside LazyColumn) ──
+    when (val st = updateDialogState) {
+        is UpdateDialogState.Available -> UpdateAvailableDialog(
+            currentVersion = currentAppVersion,
+            update = st.update,
+            appName = "NetCordon",
+            colors = settingsUpdateColors,
+            onDismiss = { updateDialogState = UpdateDialogState.Hidden },
+            onDownload = { startSettingsUpdateDownload(st.update) }
+        )
+        is UpdateDialogState.Downloading,
+        is UpdateDialogState.Ready,
+        is UpdateDialogState.Failed -> UpdateDownloadDialog(
+            currentVersion = currentAppVersion,
+            state = st,
+            appName = "NetCordon",
+            colors = settingsUpdateColors,
+            onCancel = {
+                updateDownloadJob?.cancel()
+                updateDialogState = UpdateDialogState.Hidden
+            },
+            onInstall = { apk ->
+                val err = AppUpdateManager.installApk(ctx, apk)
+                if (err != null) {
+                    val card = (st as? UpdateDialogState.Ready)?.update ?: return@UpdateDownloadDialog
+                    updateDialogState = UpdateDialogState.Failed(card, err)
+                }
+            },
+            onRetry = {
+                val card = (st as? UpdateDialogState.Failed)?.update ?: return@UpdateDownloadDialog
+                startSettingsUpdateDownload(card)
+            },
+            onOpenBrowser = { url ->
+                updateDialogState = UpdateDialogState.Hidden
+                ncOpenUrl(ctx, url, onShowToast)
+            },
+            onDismiss = { updateDialogState = UpdateDialogState.Hidden }
+        )
+        UpdateDialogState.Hidden -> Unit
+    }
+
+    if (showRestoreDefaultsDialog) {
+        Dialog(
+            onDismissRequest = { showRestoreDefaultsDialog = false },
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Box(
+                modifier = Modifier
+                    .padding(horizontal = 24.dp)
+                    .widthIn(max = 240.dp)
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(Surf)
+                    .border(1.dp, CardBorder, RoundedCornerShape(18.dp))
+                    .padding(14.dp)
+            ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Box(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(CircleShape)
+                            .background(ncIconTintBg(p.coral, tc.isDark))
+                            .border(1.dp, p.coral.copy(alpha = 0.45f), CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Restore,
+                            contentDescription = null,
+                            tint = p.coral,
+                            modifier = Modifier.size(17.dp)
+                        )
+                    }
+
+                    Spacer(Modifier.height(8.dp))
+
+                    Text(
+                        text = "Restore All Defaults?",
+                        color = OnBg,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold,
+                        textAlign = TextAlign.Center
+                    )
+
+                    Spacer(Modifier.height(4.dp))
+
+                    Text(
+                        text = "Resets firewall rules, schedules, quotas, speedometer, alerts, themes, and logs back to defaults.",
+                        color = Dim,
+                        fontSize = 10.5.sp,
+                        textAlign = TextAlign.Center,
+                        lineHeight = 14.sp
+                    )
+
+                    Spacer(Modifier.height(12.dp))
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(7.dp)
+                    ) {
+                        Button(
+                            onClick = { showRestoreDefaultsDialog = false },
+                            colors = ButtonDefaults.buttonColors(containerColor = Surf2, contentColor = Dim),
+                            border = BorderStroke(1.dp, CardBorder),
+                            shape = RoundedCornerShape(9.dp),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                            modifier = Modifier.weight(1f).height(32.dp)
+                        ) {
+                            Text("Cancel", fontSize = 11.5.sp, maxLines = 1)
+                        }
+                        Button(
+                            onClick = {
+                                showRestoreDefaultsDialog = false
+                                onRestoreDefaults()
+                            },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = p.coral,
+                                contentColor = ncReadableOn(p.coral)
+                            ),
+                            shape = RoundedCornerShape(9.dp),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                            modifier = Modifier.weight(1.15f).height(32.dp)
+                        ) {
+                            Text("Restore", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showLogsDialog) {
+        val reportText = remember(logs.size, logs.firstOrNull(), shizukuOk, usageOk, notifOk, batteryOk, liveExactAlarmOk, liveOverlayOk, serviceOn) {
+            ncBuildDiagnosticReport(
+                versionName = currentAppVersion,
+                shizukuOk = shizukuOk,
+                usageOk = usageOk,
+                notifOk = notifOk,
+                batteryOk = batteryOk,
+                exactAlarmOk = liveExactAlarmOk,
+                overlayOk = liveOverlayOk,
+                serviceOn = serviceOn,
+                logs = logs
+            )
+        }
+        Dialog(
+            onDismissRequest = { showLogsDialog = false },
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Box(
+                modifier = Modifier
+                    .padding(horizontal = 24.dp)
+                    .widthIn(max = 268.dp)
+                    .fillMaxWidth()
+                    .fillMaxHeight(0.75f)
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(Surf)
+                    .border(1.dp, CardBorder, RoundedCornerShape(18.dp))
+                    .padding(14.dp)
+            ) {
+                Column(modifier = Modifier.fillMaxSize()) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
                             Box(
                                 modifier = Modifier
-                                    .size(38.dp)
+                                    .size(28.dp)
                                     .clip(CircleShape)
-                                    .background(if (shizukuOk) Green.copy(alpha = 0.15f) else Red.copy(alpha = 0.15f))
-                                    .border(1.dp, if (shizukuOk) Green.copy(alpha = 0.35f) else Red.copy(alpha = 0.35f), CircleShape),
+                                    .background(ncIconTintBg(Green, tc.isDark)),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
-                                    Icons.Default.Bolt,
-                                    null,
-                                    tint = if (shizukuOk) Green else Red,
-                                    modifier = Modifier.size(20.dp)
+                                    imageVector = Icons.Default.BugReport,
+                                    contentDescription = null,
+                                    tint = Green,
+                                    modifier = Modifier.size(15.dp)
                                 )
                             }
-                            Column {
-                                Text(
-                                    "Shizuku",
-                                    color = OnBg,
-                                    fontSize = 15.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                Text(
-                                    "ADB Wireless Debugging",
-                                    color = Dim,
-                                    fontSize = 12.sp
-                                )
-                            }
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = "Diagnostic Logs",
+                                color = OnBg,
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.Bold
+                            )
                         }
 
-                        // Live status badge
-                        Surface(
-                            shape = RoundedCornerShape(8.dp),
-                            color = if (shizukuOk) Green.copy(alpha = 0.15f) else Red.copy(alpha = 0.15f),
-                            border = BorderStroke(1.dp, if (shizukuOk) Green.copy(alpha = 0.4f) else Red.copy(alpha = 0.4f))
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(7.dp))
+                                    .background(ncIconTintBg(Green, tc.isDark))
+                                    .clickable {
+                                        showLogsDialog = false
+                                        onOpenLogs()
+                                    }
+                                    .padding(horizontal = 7.dp, vertical = 3.dp)
                             ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(6.dp)
-                                        .clip(CircleShape)
-                                        .background(if (shizukuOk) Green else Red)
-                                )
                                 Text(
-                                    text = if (shizukuOk) "Connected" else "Not Running",
-                                    color = if (shizukuOk) Green else Red,
-                                    fontSize = 11.sp,
+                                    text = "Full",
+                                    color = Green,
+                                    fontSize = 10.sp,
                                     fontWeight = FontWeight.Bold
+                                )
+                            }
+                            IconButton(
+                                onClick = { showLogsDialog = false },
+                                modifier = Modifier.size(24.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Close,
+                                    contentDescription = "Close",
+                                    tint = Dim,
+                                    modifier = Modifier.size(16.dp)
                                 )
                             }
                         }
@@ -5739,26 +6163,941 @@ fun SettingsScreen(
 
                     Spacer(Modifier.height(10.dp))
 
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(BG)
+                            .border(1.dp, Div, RoundedCornerShape(10.dp))
+                            .padding(9.dp)
+                            .verticalScroll(rememberScrollState())
+                    ) {
+                        Text(
+                            text = reportText,
+                            color = OnBg,
+                            fontSize = 10.sp,
+                            fontFamily = FontFamily.Monospace,
+                            lineHeight = 14.sp
+                        )
+                    }
+
+                    Spacer(Modifier.height(10.dp))
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                onClearLogs()
+                                onShowToast("Event logs cleared")
+                            },
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = p.coral),
+                            border = BorderStroke(1.dp, p.coral.copy(alpha = 0.35f)),
+                            shape = RoundedCornerShape(9.dp),
+                            modifier = Modifier.weight(1f).height(32.dp),
+                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp)
+                        ) {
+                            Icon(Icons.Default.Delete, contentDescription = null, tint = p.coral, modifier = Modifier.size(12.dp))
+                            Spacer(Modifier.width(3.dp))
+                            Text("Clear", fontSize = 11.sp, color = p.coral, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                        }
+
+                        Button(
+                            onClick = {
+                                try {
+                                    val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                                    cm?.setPrimaryClip(android.content.ClipData.newPlainText("NetCordon Diagnostics", reportText))
+                                    onShowToast("Diagnostic logs copied")
+                                } catch (_: Exception) {
+                                    onShowToast("Unable to copy logs")
+                                }
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = Green, contentColor = OnGreen),
+                            shape = RoundedCornerShape(9.dp),
+                            modifier = Modifier.weight(1f).height(32.dp),
+                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp)
+                        ) {
+                            Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(12.dp))
+                            Spacer(Modifier.width(3.dp))
+                            Text("Copy", fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                        }
+
+                        OutlinedButton(
+                            onClick = {
+                                try {
+                                    val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                        type = "text/plain"
+                                        putExtra(Intent.EXTRA_SUBJECT, "NetCordon Diagnostic Report")
+                                        putExtra(Intent.EXTRA_TEXT, reportText)
+                                    }
+                                    ctx.startActivity(Intent.createChooser(shareIntent, "Share Diagnostic Logs"))
+                                } catch (_: Throwable) {
+                                    onShowToast("Could not open share menu")
+                                }
+                            },
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = OnBg),
+                            border = BorderStroke(1.dp, CardBorder),
+                            shape = RoundedCornerShape(9.dp),
+                            modifier = Modifier.weight(1f).height(32.dp),
+                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp)
+                        ) {
+                            Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(12.dp))
+                            Spacer(Modifier.width(3.dp))
+                            Text("Share", fontSize = 11.sp, maxLines = 1)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showBugReportDialog) {
+        Dialog(
+            onDismissRequest = { showBugReportDialog = false },
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Box(
+                modifier = Modifier
+                    .padding(horizontal = 24.dp)
+                    .widthIn(max = 248.dp)
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(Surf)
+                    .border(1.dp, CardBorder, RoundedCornerShape(18.dp))
+                    .padding(14.dp)
+            ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Box(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(CircleShape)
+                            .background(ncIconTintBg(p.coral, tc.isDark))
+                            .border(1.dp, p.coral.copy(alpha = 0.45f), CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(Icons.Default.BugReport, contentDescription = null, tint = p.coral, modifier = Modifier.size(16.dp))
+                    }
+
+                    Spacer(Modifier.height(8.dp))
+
+                    Text("Report a Bug", color = OnBg, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+
+                    Spacer(Modifier.height(3.dp))
+
                     Text(
-                        text = if (shizukuOk)
-                            "Rootless ADB shell ready (UID 2000)"
-                        else
-                            "Start Shizuku via Wireless Debugging",
+                        text = "Pre-fills a GitHub issue. No token in app.",
                         color = Dim,
-                        fontSize = 12.sp,
-                        lineHeight = 17.sp
+                        fontSize = 10.sp,
+                        textAlign = TextAlign.Center,
+                        lineHeight = 13.5.sp
+                    )
+
+                    Spacer(Modifier.height(9.dp))
+
+                    OutlinedTextField(
+                        value = bugTitle,
+                        onValueChange = { bugTitle = it },
+                        placeholder = { Text("Issue title", color = Dim, fontSize = 11.sp) },
+                        singleLine = true,
+                        textStyle = TextStyle(color = OnBg, fontSize = 11.5.sp),
+                        shape = RoundedCornerShape(9.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = Green,
+                            unfocusedBorderColor = CardBorder,
+                            focusedContainerColor = Surf2,
+                            unfocusedContainerColor = Surf2
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    Spacer(Modifier.height(7.dp))
+
+                    OutlinedTextField(
+                        value = bugDescription,
+                        onValueChange = { bugDescription = it },
+                        placeholder = { Text("Steps to reproduce...", color = Dim, fontSize = 11.sp) },
+                        minLines = 2,
+                        maxLines = 4,
+                        textStyle = TextStyle(color = OnBg, fontSize = 11.5.sp),
+                        shape = RoundedCornerShape(9.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = Green,
+                            unfocusedBorderColor = CardBorder,
+                            focusedContainerColor = Surf2,
+                            unfocusedContainerColor = Surf2
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    Spacer(Modifier.height(6.dp))
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable { includeDeviceInfo = !includeDeviceInfo }
+                            .padding(vertical = 2.dp)
+                    ) {
+                        Checkbox(
+                            checked = includeDeviceInfo,
+                            onCheckedChange = { includeDeviceInfo = it },
+                            colors = CheckboxDefaults.colors(checkedColor = Green, checkmarkColor = OnGreen),
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Spacer(Modifier.width(7.dp))
+                        Text(
+                            "Include device & permission info",
+                            color = OnBg,
+                            fontSize = 10.5.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+
+                    Spacer(Modifier.height(11.dp))
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(7.dp)
+                    ) {
+                        Button(
+                            onClick = { showBugReportDialog = false },
+                            colors = ButtonDefaults.buttonColors(containerColor = Surf2, contentColor = Dim),
+                            border = BorderStroke(1.dp, CardBorder),
+                            shape = RoundedCornerShape(9.dp),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                            modifier = Modifier.weight(1f).height(32.dp)
+                        ) {
+                            Text("Cancel", fontSize = 11.5.sp, maxLines = 1)
+                        }
+                        Button(
+                            onClick = {
+                                val diagnostics = if (includeDeviceInfo) {
+                                    buildString {
+                                        appendLine("### Device & App Info")
+                                        appendLine("- **App**: NetCordon v$currentAppVersion (vc${BuildConfig.VERSION_CODE})")
+                                        appendLine("- **Android**: ${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT})")
+                                        appendLine("- **Device**: ${Build.MANUFACTURER} ${Build.MODEL}")
+                                        appendLine("- **Shizuku**: ${if (shizukuOk) "Connected" else if (ShizukuManager.isShizukuAvailable()) "Permission missing" else "Not running"}")
+                                        appendLine("- **Usage Access**: ${if (usageOk) "Granted" else "Missing"}")
+                                        appendLine("- **Notifications**: ${if (notifOk) "Granted" else "Missing"}")
+                                        appendLine("- **Battery Unrestricted**: ${if (batteryOk) "Yes" else "No"}")
+                                        appendLine("- **Exact Alarms**: ${if (liveExactAlarmOk) "Allowed" else "Missing"}")
+                                        appendLine("- **Overlay Permission**: ${if (liveOverlayOk) "Granted" else "Missing"}")
+                                        appendLine("- **Firewall Service**: ${if (serviceOn) "Active" else "Paused"}")
+                                    }.trim()
+                                } else ""
+                                val issueUrl = buildGitHubBugReportUrl(
+                                    title = bugTitle,
+                                    description = bugDescription,
+                                    diagnostics = diagnostics
+                                )
+                                showBugReportDialog = false
+                                ncOpenUrl(ctx, issueUrl, onShowToast)
+                            },
+                            enabled = bugTitle.isNotBlank(),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = Green,
+                                contentColor = OnGreen,
+                                disabledContainerColor = Surf2,
+                                disabledContentColor = Dim
+                            ),
+                            shape = RoundedCornerShape(9.dp),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                            modifier = Modifier.weight(1.15f).height(32.dp)
+                        ) {
+                            Text("GitHub", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showShizukuTestDialog) {
+        val isAvail = ShizukuManager.isShizukuAvailable()
+        val hasP = ShizukuManager.hasShizukuPermission()
+        val badgeColor = if (shizukuTestSuccess) Green else if (isAvail) Yellow else Red
+        Dialog(
+            onDismissRequest = { showShizukuTestDialog = false },
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Box(
+                modifier = Modifier
+                    .padding(horizontal = 24.dp)
+                    .widthIn(max = 268.dp)
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(Surf)
+                    .border(1.dp, CardBorder, RoundedCornerShape(18.dp))
+                    .padding(14.dp)
+            ) {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(CircleShape)
+                            .background(ncIconTintBg(badgeColor, tc.isDark))
+                            .border(1.dp, badgeColor.copy(alpha = 0.45f), CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = if (shizukuTestSuccess) Icons.Default.CheckCircle else if (isAvail) Icons.Default.Security else Icons.Default.Warning,
+                            contentDescription = null,
+                            tint = badgeColor,
+                            modifier = Modifier.size(17.dp)
+                        )
+                    }
+
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(
+                            text = if (shizukuTestSuccess) "Shizuku Verified" else if (isAvail) "Permission Required" else "Shizuku Not Running",
+                            color = OnBg,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold,
+                            textAlign = TextAlign.Center
+                        )
+                        Text(
+                            text = if (shizukuTestSuccess)
+                                "Network policy engine operational"
+                            else if (isAvail)
+                                "Shizuku detected; grant permission"
+                            else
+                                "Start Shizuku via Wireless Debugging",
+                            color = Dim,
+                            fontSize = 10.sp,
+                            textAlign = TextAlign.Center,
+                            lineHeight = 13.5.sp
+                        )
+                    }
+
+                    if (shizukuTestSuccess) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            DiagnosticMetricCard(
+                                icon = Icons.Default.Bolt,
+                                label = "Binder IPC",
+                                detail = "Active (<1ms)",
+                                status = "PASS",
+                                statusColor = Green
+                            )
+                            DiagnosticMetricCard(
+                                icon = Icons.Default.Security,
+                                label = "ADB Shell",
+                                detail = "UID 2000 granted",
+                                status = "OK",
+                                statusColor = Green
+                            )
+                            DiagnosticMetricCard(
+                                icon = Icons.Default.SignalCellularAlt,
+                                label = "Chain-3 Filter",
+                                detail = shizukuTestMessage.ifBlank { "Ready" },
+                                status = "ACTIVE",
+                                statusColor = Green
+                            )
+                        }
+                    } else {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(BG)
+                                .border(1.dp, Div, RoundedCornerShape(10.dp))
+                                .padding(9.dp)
+                        ) {
+                            Text(
+                                text = if (isAvail && !hasP) {
+                                    "1. NetCordon needs ADB shell permission.\n2. Tap Authorize below to prompt Shizuku."
+                                } else {
+                                    "1. Enable Wireless Debugging in Developer Options.\n2. Open Shizuku and start the service.\n3. Return and tap Test Connection."
+                                },
+                                color = Dim,
+                                fontSize = 10.sp,
+                                lineHeight = 14.sp
+                            )
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(7.dp)
+                    ) {
+                        if (!shizukuTestSuccess) {
+                            Button(
+                                onClick = { showShizukuTestDialog = false },
+                                colors = ButtonDefaults.buttonColors(containerColor = Surf2, contentColor = Dim),
+                                border = BorderStroke(1.dp, CardBorder),
+                                shape = RoundedCornerShape(9.dp),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                                modifier = Modifier.weight(1f).height(32.dp)
+                            ) {
+                                Text("Close", fontSize = 11.5.sp, maxLines = 1)
+                            }
+                        }
+                        Button(
+                            onClick = {
+                                showShizukuTestDialog = false
+                                if (!shizukuTestSuccess) {
+                                    if (isAvail && !hasP) {
+                                        onGrantShizuku()
+                                    } else {
+                                        val launchIntent = ctx.packageManager.getLaunchIntentForPackage("moe.shizuku.privileged.api")
+                                        if (launchIntent != null) {
+                                            try {
+                                                ctx.startActivity(launchIntent)
+                                            } catch (_: Exception) {
+                                                onShowToast("Unable to open Shizuku")
+                                            }
+                                        } else {
+                                            ncOpenUrl(ctx, "https://shizuku.rikka.app", onShowToast)
+                                        }
+                                    }
+                                }
+                            },
+                            shape = RoundedCornerShape(9.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = if (shizukuTestSuccess) Green else if (isAvail) Yellow else Green,
+                                contentColor = if (shizukuTestSuccess) OnGreen else if (isAvail) ncReadableOn(Yellow) else OnGreen
+                            ),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                            modifier = Modifier.weight(1.15f).height(32.dp)
+                        ) {
+                            Text(
+                                text = if (shizukuTestSuccess) "Got it" else if (isAvail) "Authorize" else "Open Shizuku",
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showKeepAliveDialog) {
+        Dialog(
+            onDismissRequest = { showKeepAliveDialog = false },
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Box(
+                modifier = Modifier
+                    .padding(horizontal = 24.dp)
+                    .widthIn(max = 240.dp)
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(Surf)
+                    .border(1.dp, CardBorder, RoundedCornerShape(18.dp))
+                    .padding(14.dp)
+            ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Box(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(CircleShape)
+                            .background(ncIconTintBg(Blue, tc.isDark))
+                            .border(1.dp, Blue.copy(alpha = 0.45f), CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(Icons.Default.HealthAndSafety, null, tint = Blue, modifier = Modifier.size(17.dp))
+                    }
+
+                    Spacer(Modifier.height(8.dp))
+
+                    Text("Keep NetCordon Alive", color = OnBg, fontSize = 14.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
+
+                    Spacer(Modifier.height(6.dp))
+
+                    Text(
+                        text = "1. Recents → Long-press NetCordon → Lock.\n2. App Info → Autostart → ON.\n3. Battery Saver → No restrictions.",
+                        color = Dim,
+                        fontSize = 10.5.sp,
+                        lineHeight = 15.sp,
+                        textAlign = TextAlign.Start,
+                        modifier = Modifier.fillMaxWidth()
                     )
 
                     Spacer(Modifier.height(12.dp))
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(7.dp)
                     ) {
-                        // Test Connection Button (runs live shell check via Shizuku)
+                        Button(
+                            onClick = { showKeepAliveDialog = false },
+                            colors = ButtonDefaults.buttonColors(containerColor = Surf2, contentColor = Dim),
+                            border = BorderStroke(1.dp, CardBorder),
+                            shape = RoundedCornerShape(9.dp),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                            modifier = Modifier.weight(1f).height(32.dp)
+                        ) {
+                            Text("Close", fontSize = 11.5.sp, maxLines = 1)
+                        }
                         Button(
                             onClick = {
-                                if (isTestingShizuku) return@Button
+                                showKeepAliveDialog = false
+                                try {
+                                    ctx.startActivity(
+                                        Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${ctx.packageName}"))
+                                    )
+                                } catch (_: Exception) {
+                                    onShowToast("Unable to open app info")
+                                }
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = Green, contentColor = OnGreen),
+                            shape = RoundedCornerShape(9.dp),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                            modifier = Modifier.weight(1.15f).height(32.dp)
+                        ) {
+                            Text("App Info", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    val effectiveListState = settingsListState ?: rememberLazyListState()
+    val backdrop = if (AppThemeMeta.hasArt) Color.Transparent else ncInsetBg()
+
+    LazyColumn(
+        state = effectiveListState,
+        modifier = Modifier
+            .fillMaxSize()
+            .background(backdrop),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        // ── Minimal CleanBar-style Settings Home ──
+        if (settingsPage == "home") {
+            // 1. Permissions summary row with live x/6 green/amber pill
+            item {
+                val permColor = if (allPermsGranted) p.mint else p.amber
+                val permBg = ncIconTintBg(permColor, tc.isDark)
+                NCGroupCard {
+                    NCActionRow(
+                        icon = Icons.Default.Shield,
+                        iconBg = permBg,
+                        iconTint = permColor,
+                        title = "Permissions",
+                        trailingContent = {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .background(permBg)
+                                        .padding(horizontal = 8.5.dp, vertical = 3.5.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(6.dp)
+                                            .clip(CircleShape)
+                                            .background(permColor)
+                                    )
+                                    Text(
+                                        text = "$grantedPermCount/6",
+                                        color = permColor,
+                                        fontSize = 10.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1
+                                    )
+                                }
+                                Icon(
+                                    imageVector = Icons.Default.ChevronRight,
+                                    contentDescription = null,
+                                    tint = Dim,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        },
+                        onClick = { onOpenCategory("set_engine") }
+                    )
+                }
+            }
+
+            // 2. Firewall Protection, Tools & Schedules
+            item {
+                NCGroupCard {
+                    NCActionRow(
+                        icon = Icons.Default.Security,
+                        iconBg = ncIconTintBg(p.mint, tc.isDark),
+                        iconTint = p.mint,
+                        title = "Protection",
+                        showChevron = true,
+                        onClick = { onOpenCategory("set_protection") }
+                    )
+                    NCGroupDivider()
+                    NCActionRow(
+                        icon = Icons.Default.Tune,
+                        iconBg = ncIconTintBg(Blue, tc.isDark),
+                        iconTint = Blue,
+                        title = "Tools & Security",
+                        showChevron = true,
+                        onClick = { onOpenCategory("set_tools") }
+                    )
+                    NCGroupDivider()
+                    NCActionRow(
+                        icon = Icons.Default.Schedule,
+                        iconBg = ncIconTintBg(p.amber, tc.isDark),
+                        iconTint = p.amber,
+                        title = "Schedules",
+                        showChevron = true,
+                        onClick = onOpenSchedules
+                    )
+                }
+            }
+
+            // 3. Themes & Backup
+            item {
+                NCGroupCard {
+                    NCActionRow(
+                        icon = Icons.Default.Palette,
+                        iconBg = ncIconTintBg(Green, tc.isDark),
+                        iconTint = Green,
+                        title = "Themes",
+                        showChevron = true,
+                        onClick = { onOpenCategory("set_appearance") }
+                    )
+                    NCGroupDivider()
+                    NCActionRow(
+                        icon = Icons.Default.Backup,
+                        iconBg = ncIconTintBg(p.mint, tc.isDark),
+                        iconTint = p.mint,
+                        title = "Backup",
+                        showChevron = true,
+                        onClick = { onOpenCategory("set_backup") }
+                    )
+                }
+            }
+
+            // 4. Diagnostic Logs & Restore All Defaults
+            item {
+                NCGroupCard {
+                    NCActionRow(
+                        icon = Icons.Default.BugReport,
+                        iconBg = ncIconTintBg(Green, tc.isDark),
+                        iconTint = Green,
+                        title = "Diagnostic Logs",
+                        showChevron = true,
+                        onClick = { showLogsDialog = true }
+                    )
+                    NCGroupDivider()
+                    NCActionRow(
+                        icon = Icons.Default.Restore,
+                        iconBg = ncIconTintBg(p.coral, tc.isDark),
+                        iconTint = p.coral,
+                        title = "Restore All Defaults",
+                        showChevron = true,
+                        onClick = { showRestoreDefaultsDialog = true }
+                    )
+                }
+            }
+
+            // 5. Donate (subtle warm BMC yellow tint matching CleanBar)
+            item {
+                val donateCardBg = ncCardBg()
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(
+                            Brush.linearGradient(
+                                colors = listOf(
+                                    DonatePalette.BmcYellow.copy(alpha = if (tc.isDark) 0.11f else 0.16f),
+                                    donateCardBg
+                                )
+                            )
+                        )
+                        .border(
+                            width = 1.dp,
+                            color = DonatePalette.BmcYellow.copy(alpha = if (tc.isDark) 0.24f else 0.38f),
+                            shape = RoundedCornerShape(20.dp)
+                        )
+                ) {
+                    NCActionRow(
+                        drawableId = R.drawable.ic_buymeacoffee,
+                        useRawDrawable = true,
+                        iconBg = DonatePalette.BmcYellow,
+                        title = "Donate",
+                        showChevron = true,
+                        onClick = { onOpenCategory("set_donate") }
+                    )
+                }
+            }
+
+            // 6. More apps (CleanBar & Notispool with raw 36.dp icons)
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    NCSectionTitle("More apps")
+                    NCGroupCard {
+                        NCActionRow(
+                            drawableId = R.drawable.ic_cleanbar_promo,
+                            useRawDrawable = true,
+                            rawDrawableSize = 36.dp,
+                            iconBg = Color.Transparent,
+                            title = "CleanBar",
+                            subtitle = "1-tap status bar hider via Shizuku",
+                            trailingContent = {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                                    contentDescription = null,
+                                    tint = Dim,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            },
+                            onClick = { ncOpenUrl(ctx, NC_CLEANBAR_REPO_URL, onShowToast) }
+                        )
+                        NCGroupDivider()
+                        NCActionRow(
+                            drawableId = R.drawable.ic_notispool_promo,
+                            useRawDrawable = true,
+                            rawDrawableSize = 36.dp,
+                            iconBg = Color.Transparent,
+                            title = "Notispool",
+                            subtitle = "Notification history & recovery",
+                            trailingContent = {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                                    contentDescription = null,
+                                    tint = Dim,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            },
+                            onClick = { ncOpenUrl(ctx, NC_NOTISPOOL_REPO_URL, onShowToast) }
+                        )
+                    }
+                }
+            }
+
+            // 7. About (Check for Updates w/ version pill, Share App, GitHub, Report Bug)
+            item {
+                NCGroupCard {
+                    NCActionRow(
+                        icon = Icons.Default.SystemUpdate,
+                        iconBg = ncIconTintBg(Green, tc.isDark),
+                        iconTint = Green,
+                        title = "Check for Updates",
+                        trailingContent = {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(Surf2)
+                                        .border(1.dp, CardBorder, RoundedCornerShape(8.dp))
+                                        .padding(horizontal = 7.5.dp, vertical = 2.5.dp)
+                                ) {
+                                    Text(
+                                        text = "v$currentAppVersion",
+                                        color = Dim,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1
+                                    )
+                                }
+                                if (isCheckingUpdate) {
+                                    CircularProgressIndicator(
+                                        color = Green,
+                                        strokeWidth = 2.dp,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Default.ChevronRight,
+                                        contentDescription = null,
+                                        tint = Dim,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                        },
+                        onClick = runUpdateCheck
+                    )
+                    NCGroupDivider()
+                    NCActionRow(
+                        icon = Icons.Default.Share,
+                        iconBg = ncIconTintBg(p.violet, tc.isDark),
+                        iconTint = p.violet,
+                        title = "Share App",
+                        showChevron = true,
+                        onClick = shareAppAction
+                    )
+                    NCGroupDivider()
+                    NCActionRow(
+                        icon = Icons.Default.Code,
+                        iconBg = ncIconTintBg(p.mint, tc.isDark),
+                        iconTint = p.mint,
+                        title = "GitHub",
+                        trailingContent = {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                                contentDescription = null,
+                                tint = Dim,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        },
+                        onClick = { ncOpenUrl(ctx, NC_GITHUB_REPO_URL, onShowToast) }
+                    )
+                    NCGroupDivider()
+                    NCActionRow(
+                        icon = Icons.Default.BugReport,
+                        iconBg = ncIconTintBg(p.amber, tc.isDark),
+                        iconTint = p.amber,
+                        title = "Report Bug",
+                        trailingContent = {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                                contentDescription = null,
+                                tint = Dim,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        },
+                        onClick = { showBugReportDialog = true }
+                    )
+                }
+            }
+        }
+
+        // ── 1. Permissions & Engine Subpage (CleanBar Toggle Style) ──
+        if (settingsPage == "engine") {
+            item {
+                NCGroupCard {
+                    val shizukuColor = if (shizukuOk) p.mint else p.amber
+                    NCSwitchRow(
+                        icon = Icons.Default.Terminal,
+                        iconBg = ncIconTintBg(shizukuColor, tc.isDark),
+                        iconTint = shizukuColor,
+                        title = "Shizuku Permission",
+                        subtitle = "Required for rootless firewall",
+                        checked = shizukuOk,
+                        activeTrackColor = p.mint,
+                        onCheckedChange = {
+                            val activeNow = ShizukuManager.isShizukuAvailable()
+                            val grantedNow = ShizukuManager.hasShizukuPermission()
+                            if (!activeNow) {
+                                val launchIntent = ctx.packageManager.getLaunchIntentForPackage("moe.shizuku.privileged.api")
+                                if (launchIntent != null) {
+                                    onShowToast("Start Shizuku service. Opening Shizuku...")
+                                    try { ctx.startActivity(launchIntent) } catch (_: Exception) { onShowToast("Unable to open Shizuku") }
+                                } else {
+                                    ncOpenUrl(ctx, "https://shizuku.rikka.app", onShowToast)
+                                }
+                            } else if (!grantedNow) {
+                                onGrantShizuku()
+                                onShowToast("Please allow Shizuku permission")
+                            } else {
+                                val launchIntent = ctx.packageManager.getLaunchIntentForPackage("moe.shizuku.privileged.api")
+                                if (launchIntent != null) {
+                                    try { ctx.startActivity(launchIntent) } catch (_: Exception) {}
+                                }
+                                onShowToast("To revoke, toggle NetCordon off in Shizuku")
+                            }
+                        }
+                    )
+                    NCGroupDivider()
+                    val usageColor = if (usageOk) p.mint else p.amber
+                    NCSwitchRow(
+                        icon = Icons.Default.DataUsage,
+                        iconBg = ncIconTintBg(usageColor, tc.isDark),
+                        iconTint = usageColor,
+                        title = "Usage Access",
+                        subtitle = "Foreground app & data stats",
+                        checked = usageOk,
+                        activeTrackColor = p.mint,
+                        onCheckedChange = { onGrantUsage() }
+                    )
+                    NCGroupDivider()
+                    val notifColor = if (notifOk) p.mint else p.amber
+                    NCSwitchRow(
+                        icon = Icons.Default.Notifications,
+                        iconBg = ncIconTintBg(notifColor, tc.isDark),
+                        iconTint = notifColor,
+                        title = "Notifications",
+                        subtitle = "Shield status & leak alerts",
+                        checked = notifOk,
+                        activeTrackColor = p.mint,
+                        onCheckedChange = {
+                            if (!notifOk) onGrantNotif()
+                            else {
+                                try {
+                                    ctx.startActivity(
+                                        Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${ctx.packageName}"))
+                                    )
+                                } catch (_: Exception) {
+                                    onShowToast("Change notification access in system settings")
+                                }
+                            }
+                        }
+                    )
+                    NCGroupDivider()
+                    val batteryColor = if (batteryOk) p.mint else p.amber
+                    NCSwitchRow(
+                        icon = Icons.Default.Bolt,
+                        iconBg = ncIconTintBg(batteryColor, tc.isDark),
+                        iconTint = batteryColor,
+                        title = "Battery Optimization",
+                        subtitle = "Keep firewall alive in background",
+                        checked = batteryOk,
+                        activeTrackColor = p.mint,
+                        onCheckedChange = { onGrantBattery() }
+                    )
+                    NCGroupDivider()
+                    val alarmColor = if (liveExactAlarmOk) p.mint else p.amber
+                    NCSwitchRow(
+                        icon = Icons.Default.Timer,
+                        iconBg = ncIconTintBg(alarmColor, tc.isDark),
+                        iconTint = alarmColor,
+                        title = "Exact Alarms",
+                        subtitle = "Run schedules on time",
+                        checked = liveExactAlarmOk,
+                        activeTrackColor = p.mint,
+                        onCheckedChange = { onGrantExactAlarm() }
+                    )
+                    NCGroupDivider()
+                    val ovColor = if (liveOverlayOk) p.mint else p.amber
+                    NCSwitchRow(
+                        icon = Icons.Default.Layers,
+                        iconBg = ncIconTintBg(ovColor, tc.isDark),
+                        iconTint = ovColor,
+                        title = "Overlay Permission",
+                        subtitle = "Live floating speedometer bubble",
+                        checked = liveOverlayOk,
+                        activeTrackColor = p.mint,
+                        onCheckedChange = { onGrantOverlay() }
+                    )
+                }
+            }
+
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    NCSectionTitle("Engine")
+                    NCGroupCard {
+                        NCActionRow(
+                            icon = Icons.Default.Bolt,
+                            iconBg = ncIconTintBg(if (shizukuOk) p.mint else p.coral, tc.isDark),
+                            iconTint = if (shizukuOk) p.mint else p.coral,
+                            title = "Test Shizuku Connection",
+                            subtitle = if (shizukuOk) "UID 2000 ADB shell ready" else "Check service & permission",
+                            badgeText = if (isTestingShizuku) "..." else if (shizukuOk) "OK" else "Check",
+                            badgeTint = if (shizukuOk) p.mint else p.amber,
+                            onClick = {
+                                if (isTestingShizuku) return@NCActionRow
                                 val isAvailable = ShizukuManager.isShizukuAvailable()
                                 val hasPerm = ShizukuManager.hasShizukuPermission()
                                 if (isAvailable && hasPerm) {
@@ -5774,1401 +7113,907 @@ fun SettingsScreen(
                                         }
                                         isTestingShizuku = false
                                         shizukuTestSuccess = shellOk
-                                        shizukuTestMessage = if (shellOk) {
-                                            "Shell verified: $shellOut"
-                                        } else {
-                                            "Shizuku connected, but shell check failed: $shellOut"
-                                        }
+                                        shizukuTestMessage = if (shellOk) shellOut else "Failed: $shellOut"
                                         showShizukuTestDialog = true
                                     }
-                                } else if (isAvailable && !hasPerm) {
+                                } else if (isAvailable) {
                                     shizukuTestSuccess = false
-                                    shizukuTestMessage = "Permission missing — tap Authorize NetCordon."
+                                    shizukuTestMessage = "Permission missing"
                                     showShizukuTestDialog = true
                                 } else {
                                     shizukuTestSuccess = false
-                                    shizukuTestMessage = "Shizuku service is not running."
+                                    shizukuTestMessage = "Shizuku not running"
                                     showShizukuTestDialog = true
                                 }
-                            },
-                            shape = RoundedCornerShape(10.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = if (shizukuOk) Green.copy(alpha = 0.15f) else Surf2,
-                                contentColor = if (shizukuOk) Green else OnBg
+                            }
+                        )
+                        NCGroupDivider()
+                        NCActionRow(
+                            icon = Icons.Default.Security,
+                            iconBg = ncIconTintBg(
+                                when (chain3Enabled) {
+                                    true -> p.mint
+                                    false -> p.coral
+                                    null -> Dim
+                                },
+                                tc.isDark
                             ),
-                            border = BorderStroke(1.2.dp, if (shizukuOk) Green.copy(alpha = 0.4f) else CardBorder),
-                            modifier = Modifier.weight(1f).height(38.dp)
-                        ) {
-                            Icon(Icons.Default.CheckCircle, null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Test Connection", fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                        }
+                            iconTint = when (chain3Enabled) {
+                                true -> p.mint
+                                false -> p.coral
+                                null -> Dim
+                            },
+                            title = "Chain-3 Firewall Engine",
+                            subtitle = when (chain3Enabled) {
+                                true -> "Kernel UID deny active"
+                                false -> "Tap to re-enable"
+                                null -> "Connect Shizuku to check"
+                            },
+                            badgeText = when (chain3Enabled) {
+                                true -> "ON"
+                                false -> "Enable"
+                                null -> null
+                            },
+                            badgeTint = if (chain3Enabled == true) p.mint else p.coral,
+                            onClick = {
+                                if (chain3Enabled == false) onRepairChain3()
+                            }
+                        )
+                        NCGroupDivider()
+                        NCSwitchRow(
+                            icon = Icons.Default.PowerSettingsNew,
+                            iconBg = ncIconTintBg(Blue, tc.isDark),
+                            iconTint = Blue,
+                            title = "Start on Boot",
+                            subtitle = "Auto-start after reboot",
+                            checked = bootStart,
+                            onCheckedChange = onBoot
+                        )
+                        NCGroupDivider()
+                        NCActionRow(
+                            icon = Icons.Default.HealthAndSafety,
+                            iconBg = ncIconTintBg(Blue, tc.isDark),
+                            iconTint = Blue,
+                            title = "Keep-Alive Guide",
+                            subtitle = "HyperOS / OEM autostart & lock",
+                            showChevron = true,
+                            onClick = { showKeepAliveDialog = true }
+                        )
+                    }
+                }
+            }
+        }
 
-                        // Open Shizuku or Grant Button if not ok
-                        if (!shizukuOk) {
-                            Button(
-                                onClick = {
-                                    if (ShizukuManager.isShizukuAvailable()) {
-                                        onGrantShizuku()
-                                    } else {
-                                        val launchIntent = ctx.packageManager.getLaunchIntentForPackage("moe.shizuku.privileged.api")
-                                        if (launchIntent != null) {
-                                            try {
-                                                ctx.startActivity(launchIntent)
-                                            } catch (e: Exception) {
-                                                onShowToast("Unable to open Shizuku")
-                                            }
-                                        } else {
-                                            try {
-                                                ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://shizuku.rikka.app")))
-                                            } catch (e: Exception) {
-                                                e.printStackTrace()
-                                            }
+        // ── 2. Protection Subpage ──
+        if (settingsPage == "protection") {
+            item {
+                NCGroupCard {
+                    NCSwitchRow(
+                        icon = Icons.Default.Warning,
+                        iconBg = ncIconTintBg(p.coral, tc.isDark),
+                        iconTint = p.coral,
+                        title = "Leak Alerts",
+                        subtitle = "Warn on background activity",
+                        checked = leakAlertsEnabled,
+                        onCheckedChange = onLeakAlertsChange
+                    )
+                    NCGroupDivider()
+                    NCSwitchRow(
+                        icon = Icons.Default.Lock,
+                        iconBg = ncIconTintBg(p.amber, tc.isDark),
+                        iconTint = p.amber,
+                        title = "Screen-Off Shield",
+                        subtitle = "Strict lock while screen off",
+                        checked = screenOffShield,
+                        onCheckedChange = onScreenOffShield
+                    )
+                    NCGroupDivider()
+                    NCSwitchRow(
+                        icon = Icons.Default.NotificationsOff,
+                        iconBg = ncIconTintBg(Blue, tc.isDark),
+                        iconTint = Blue,
+                        title = "Mute Notifications",
+                        subtitle = "Silence blocked apps",
+                        checked = blockNotifs,
+                        onCheckedChange = onBlockNotifs
+                    )
+                    NCGroupDivider()
+                    NCSwitchRow(
+                        icon = Icons.Default.NewReleases,
+                        iconBg = ncIconTintBg(p.mint, tc.isDark),
+                        iconTint = p.mint,
+                        title = "New App Shield Alerts",
+                        subtitle = "Prompt Allow / Shield / Blackout",
+                        checked = newAppAlertsEnabled,
+                        onCheckedChange = onNewAppAlertsChange
+                    )
+                }
+            }
+        }
+
+        // ── 3. Tools & Security Subpage ──
+        if (settingsPage == "tools") {
+            item {
+                NCGroupCard {
+                    NCSwitchRow(
+                        icon = Icons.Default.Speed,
+                        iconBg = ncIconTintBg(Green, tc.isDark),
+                        iconTint = Green,
+                        title = "Speedometer Overlay",
+                        subtitle = if (floatingOn && !liveOverlayOk) "Overlay permission needed" else "Live speed bubble",
+                        checked = floatingOn,
+                        onCheckedChange = { v ->
+                            floatingOn = v
+                            PrefsManager.setFloatingSpeedometerEnabled(ctx, v)
+                            if (v) {
+                                if (hasOverlayPerm(ctx)) {
+                                    overlayGranted = true
+                                    FloatingSpeedometerService.start(ctx)
+                                } else {
+                                    onGrantOverlay()
+                                }
+                            } else {
+                                FloatingSpeedometerService.stop(ctx)
+                            }
+                        }
+                    )
+                    if (floatingOn) {
+                        NCGroupDivider()
+                        NCSwitchRow(
+                            icon = Icons.Default.Tune,
+                            iconBg = ncIconTintBg(Blue, tc.isDark),
+                            iconTint = Blue,
+                            title = "Compact Speedometer",
+                            subtitle = "Speed only · Hide leak badge",
+                            checked = speedCompact,
+                            onCheckedChange = { v ->
+                                speedCompact = v
+                                PrefsManager.setSpeedometerCompact(ctx, v)
+                                FloatingSpeedometerService.refresh(ctx)
+                            }
+                        )
+                        NCGroupDivider()
+                        NCSwitchRow(
+                            icon = Icons.Default.ScreenRotation,
+                            iconBg = ncIconTintBg(p.amber, tc.isDark),
+                            iconTint = p.amber,
+                            title = "Auto-Hide in Landscape",
+                            subtitle = "Hide bubble in games & videos",
+                            checked = speedAutoHide,
+                            onCheckedChange = { v ->
+                                speedAutoHide = v
+                                PrefsManager.setSpeedometerAutoHideLandscape(ctx, v)
+                                FloatingSpeedometerService.refresh(ctx)
+                            }
+                        )
+                    }
+                    NCGroupDivider()
+                    NCSwitchRow(
+                        icon = Icons.Default.Fingerprint,
+                        iconBg = ncIconTintBg(Blue, tc.isDark),
+                        iconTint = Blue,
+                        title = "App Lock",
+                        subtitle = "Biometric / PIN · Auto-lock",
+                        checked = appLockEnabled,
+                        onCheckedChange = onAppLockChange
+                    )
+                    NCGroupDivider()
+                    NCActionRow(
+                        icon = Icons.Default.Terminal,
+                        iconBg = ncIconTintBg(p.amber, tc.isDark),
+                        iconTint = p.amber,
+                        title = "Firewall Logs",
+                        subtitle = if (logsCount == 1) "1 entry · Filter & clear" else "$logsCount entries · Filter & clear",
+                        showChevron = true,
+                        onClick = onOpenLogs
+                    )
+                }
+            }
+        }
+
+        // ── 4. Backup Subpage (CleanBar Style, Full SAF Flow Intact) ──
+        if (settingsPage == "backup") {
+            item {
+                var showImportConfirmDialog by remember { mutableStateOf(false) }
+                var importSummary by remember { mutableStateOf<ProfileImportSummary?>(null) }
+                var pendingJsonContent by remember { mutableStateOf("") }
+                var backupDialogMessage by remember { mutableStateOf("") }
+                var showBackupDialog by remember { mutableStateOf(false) }
+
+                val exportFileLauncher = rememberLauncherForActivityResult(
+                    contract = ActivityResultContracts.CreateDocument("application/json")
+                ) { uri ->
+                    if (uri != null) {
+                        try {
+                            val json = PrefsManager.exportProfileToJson(ctx)
+                            ctx.contentResolver.openOutputStream(uri)?.use { os ->
+                                os.write(json.toByteArray(Charsets.UTF_8))
+                            }
+                            backupDialogMessage = "Profile exported successfully as a .json file."
+                            showBackupDialog = true
+                        } catch (e: Exception) {
+                            backupDialogMessage = "Export failed: ${e.localizedMessage}"
+                            showBackupDialog = true
+                        }
+                    }
+                }
+
+                val importFileLauncher = rememberLauncherForActivityResult(
+                    contract = ActivityResultContracts.OpenDocument()
+                ) { uri ->
+                    if (uri != null) {
+                        try {
+                            val inputStream = ctx.contentResolver.openInputStream(uri)
+                            val content = inputStream?.bufferedReader()?.use { it.readText() } ?: ""
+                            if (content.isNotEmpty()) {
+                                val summary = PrefsManager.parseProfileSummary(content)
+                                if (summary != null) {
+                                    importSummary = summary
+                                    pendingJsonContent = content
+                                    showImportConfirmDialog = true
+                                } else {
+                                    backupDialogMessage = "Invalid backup file: JSON format does not match NetCordon profile structure."
+                                    showBackupDialog = true
+                                }
+                            }
+                        } catch (e: Exception) {
+                            backupDialogMessage = "Failed reading backup file: ${e.localizedMessage}"
+                            showBackupDialog = true
+                        }
+                    }
+                }
+
+                NCGroupCard {
+                    NCActionRow(
+                        icon = Icons.Default.Upload,
+                        iconBg = ncIconTintBg(p.mint, tc.isDark),
+                        iconTint = p.mint,
+                        title = "Export Settings",
+                        subtitle = "Save rules & settings to JSON",
+                        showChevron = true,
+                        onClick = {
+                            runCatching {
+                                exportFileLauncher.launch("NetCordon_Backup_${System.currentTimeMillis()}.json")
+                            }.onFailure { e ->
+                                backupDialogMessage = "Unable to open file creator: ${e.localizedMessage}"
+                                showBackupDialog = true
+                            }
+                        }
+                    )
+                    NCGroupDivider()
+                    NCActionRow(
+                        icon = Icons.Default.Download,
+                        iconBg = ncIconTintBg(p.amber, tc.isDark),
+                        iconTint = p.amber,
+                        title = "Import Settings",
+                        subtitle = "Restore rules & settings from JSON",
+                        showChevron = true,
+                        onClick = {
+                            runCatching {
+                                importFileLauncher.launch(arrayOf("application/json", "text/*", "*/*"))
+                            }.onFailure { e ->
+                                backupDialogMessage = "Unable to open file picker: ${e.localizedMessage}"
+                                showBackupDialog = true
+                            }
+                        }
+                    )
+                    NCGroupDivider()
+                    val autoLabel = remember(autoBackupTs) {
+                        if (autoBackupTs > 0L) {
+                            val fmt = java.text.SimpleDateFormat("dd MMM, HH:mm", java.util.Locale.getDefault())
+                            "Last saved: ${fmt.format(java.util.Date(autoBackupTs))}"
+                        } else {
+                            "No snapshot yet"
+                        }
+                    }
+                    NCActionRow(
+                        icon = Icons.Default.Restore,
+                        iconBg = ncIconTintBg(Blue, tc.isDark),
+                        iconTint = Blue,
+                        title = "Restore Auto-Backup",
+                        subtitle = autoLabel,
+                        showChevron = true,
+                        onClick = {
+                            val snapshot = PrefsManager.getAutoBackupJson(ctx)
+                            val summary = if (snapshot != null) PrefsManager.parseProfileSummary(snapshot) else null
+                            if (snapshot != null && summary != null) {
+                                importSummary = summary
+                                pendingJsonContent = snapshot
+                                showImportConfirmDialog = true
+                            } else {
+                                onShowToast("No auto-backup available yet")
+                            }
+                        }
+                    )
+                }
+
+                if (showImportConfirmDialog && importSummary != null) {
+                    val s = importSummary!!
+                    Dialog(
+                        onDismissRequest = { showImportConfirmDialog = false },
+                        properties = DialogProperties(usePlatformDefaultWidth = false)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .padding(horizontal = 24.dp)
+                                .widthIn(max = 240.dp)
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(18.dp))
+                                .background(Surf)
+                                .border(1.dp, CardBorder, RoundedCornerShape(18.dp))
+                                .padding(14.dp)
+                        ) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(34.dp)
+                                        .clip(CircleShape)
+                                        .background(ncIconTintBg(Green, tc.isDark))
+                                        .border(1.dp, Green.copy(alpha = 0.45f), CircleShape),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(Icons.Default.Restore, contentDescription = null, tint = Green, modifier = Modifier.size(17.dp))
+                                }
+
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Text("Restore Profile?", color = OnBg, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                                    Text("Replaces current firewall rules", color = Dim, fontSize = 10.sp)
+                                }
+
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(BG)
+                                        .border(1.dp, Div, RoundedCornerShape(10.dp))
+                                        .padding(horizontal = 9.dp, vertical = 7.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    listOf(
+                                        Triple("Blackout", "${s.blackoutCount}", Red),
+                                        Triple("Smart Shield", "${s.smartShieldCount}", Yellow),
+                                        Triple("Schedules", "${s.schedulesCount}", Green),
+                                        Triple("Quotas", "${s.quotasCount}", Blue)
+                                    ).forEach { (label, value, color) ->
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(label, color = Dim, fontSize = 10.5.sp)
+                                            Text(value, color = color, fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
                                         }
                                     }
-                                },
-                                shape = RoundedCornerShape(10.dp),
-                                colors = ButtonDefaults.buttonColors(containerColor = Green),
-                                modifier = Modifier.weight(1f).height(38.dp)
-                            ) {
-                                Icon(Icons.AutoMirrored.Filled.Launch, null, tint = OnGreen, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text(
-                                    if (ShizukuManager.isShizukuAvailable()) "Authorize" else "Open Shizuku",
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = OnGreen
-                                )
+                                }
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(7.dp)
+                                ) {
+                                    Button(
+                                        onClick = { showImportConfirmDialog = false },
+                                        colors = ButtonDefaults.buttonColors(containerColor = Surf2, contentColor = Dim),
+                                        border = BorderStroke(1.dp, CardBorder),
+                                        shape = RoundedCornerShape(9.dp),
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                                        modifier = Modifier.weight(1f).height(32.dp)
+                                    ) {
+                                        Text("Cancel", fontSize = 11.5.sp, maxLines = 1)
+                                    }
+                                    Button(
+                                        onClick = {
+                                            showImportConfirmDialog = false
+                                            val success = PrefsManager.importProfileFromJson(ctx, pendingJsonContent)
+                                            if (success) {
+                                                ScheduleReceiver.rescheduleAll(ctx)
+                                                floatingOn = PrefsManager.isFloatingSpeedometerEnabled(ctx)
+                                                if (floatingOn) FloatingSpeedometerService.start(ctx)
+                                                else FloatingSpeedometerService.stop(ctx)
+                                                onProfileRestored()
+                                                backupDialogMessage = "Profile restored successfully. Rules, schedules, and quotas updated."
+                                            } else {
+                                                backupDialogMessage = "Failed restoring profile. Check JSON validity."
+                                            }
+                                            showBackupDialog = true
+                                        },
+                                        colors = ButtonDefaults.buttonColors(containerColor = Green, contentColor = OnGreen),
+                                        shape = RoundedCornerShape(9.dp),
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                                        modifier = Modifier.weight(1.15f).height(32.dp)
+                                    ) {
+                                        Text("Restore", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                                    }
+                                }
                             }
                         }
                     }
                 }
 
-                if (showShizukuTestDialog) {
-                    val isAvail = ShizukuManager.isShizukuAvailable()
-                    val hasP = ShizukuManager.hasShizukuPermission()
-
-                    AlertDialog(
-                        onDismissRequest = { showShizukuTestDialog = false },
-                        containerColor = Surf,
-                        tonalElevation = 0.dp,
-                        shape = RoundedCornerShape(26.dp),
-                        title = null,
-                        text = {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(top = 8.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(14.dp)
-                            ) {
-                                // Top Hero Glowing Badge
+                if (showBackupDialog) {
+                    val isSuccess = backupDialogMessage.contains("successfully", ignoreCase = true)
+                    val tint = if (isSuccess) p.mint else p.coral
+                    Dialog(
+                        onDismissRequest = { showBackupDialog = false },
+                        properties = DialogProperties(usePlatformDefaultWidth = false)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .padding(horizontal = 24.dp)
+                                .widthIn(max = 240.dp)
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(18.dp))
+                                .background(Surf)
+                                .border(1.dp, CardBorder, RoundedCornerShape(18.dp))
+                                .padding(14.dp)
+                        ) {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                 Box(
                                     modifier = Modifier
-                                        .size(60.dp)
-                                        .background(
-                                            color = if (shizukuTestSuccess) Green.copy(alpha = 0.12f) else if (isAvail) Yellow.copy(alpha = 0.12f) else Red.copy(alpha = 0.12f),
-                                            shape = CircleShape
-                                        )
-                                        .border(
-                                            width = 1.5.dp,
-                                            color = if (shizukuTestSuccess) Green.copy(alpha = 0.35f) else if (isAvail) Yellow.copy(alpha = 0.35f) else Red.copy(alpha = 0.35f),
-                                            shape = CircleShape
-                                        ),
+                                        .size(34.dp)
+                                        .clip(CircleShape)
+                                        .background(ncIconTintBg(tint, tc.isDark))
+                                        .border(1.dp, tint.copy(alpha = 0.45f), CircleShape),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Icon(
-                                        imageVector = if (shizukuTestSuccess) Icons.Default.CheckCircle else if (isAvail) Icons.Default.Security else Icons.Default.Warning,
+                                        imageVector = if (isSuccess) Icons.Default.CheckCircle else Icons.Default.Warning,
                                         contentDescription = null,
-                                        tint = if (shizukuTestSuccess) Green else if (isAvail) Yellow else Red,
-                                        modifier = Modifier.size(30.dp)
+                                        tint = tint,
+                                        modifier = Modifier.size(17.dp)
                                     )
                                 }
 
-                                // Title & Subtitle
-                                Column(
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(3.dp)
-                                ) {
-                                    Text(
-                                        text = if (shizukuTestSuccess) "Shizuku Engine Verified" else if (isAvail) "Permission Required" else "Shizuku Not Running",
-                                        color = OnBg,
-                                        fontSize = 18.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        textAlign = TextAlign.Center
-                                    )
-                                    Text(
-                                        text = if (shizukuTestSuccess)
-                                            "System-level network policy engine operational"
-                                        else if (isAvail)
-                                            "Shizuku detected but NetCordon needs permission"
-                                        else
-                                            "Shizuku service is stopped or not responding",
-                                        color = Dim,
-                                        fontSize = 12.sp,
-                                        textAlign = TextAlign.Center,
-                                        lineHeight = 16.sp
-                                    )
-                                }
+                                Spacer(Modifier.height(8.dp))
 
-                                if (shizukuTestSuccess) {
-                                    // 4 Structured Diagnostic Metric Cards
-                                    Column(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        DiagnosticMetricCard(
-                                            icon = Icons.Default.Bolt,
-                                            label = "Binder IPC Ping",
-                                            detail = "Active & Healthy (<1ms)",
-                                            status = "PASS",
-                                            statusColor = Green
-                                        )
-                                        DiagnosticMetricCard(
-                                            icon = Icons.Default.Security,
-                                            label = "ADB Privileges",
-                                            detail = "Granted (UID 2000 ADB shell)",
-                                            status = "GRANTED",
-                                            statusColor = Green
-                                        )
-                                        DiagnosticMetricCard(
-                                            icon = Icons.Default.SignalCellularAlt,
-                                            label = "Firewall Filter Engine",
-                                            detail = shizukuTestMessage.ifBlank { "Chain-3 Network Rules Ready" },
-                                            status = "ACTIVE",
-                                            statusColor = Green
-                                        )
-                                        DiagnosticMetricCard(
-                                            icon = Icons.Default.CheckCircle,
-                                            label = "Isolation Controller",
-                                            detail = "Smart Shield / Blackout / Cut",
-                                            status = "ONLINE",
-                                            statusColor = Green
-                                        )
-                                    }
-                                } else {
-                                    // Troubleshooting Guide Card
-                                    Surface(
-                                        color = Surf2,
-                                        shape = RoundedCornerShape(14.dp),
-                                        border = BorderStroke(1.dp, CardBorder),
-                                        modifier = Modifier.fillMaxWidth()
-                                    ) {
-                                        Column(
-                                            modifier = Modifier.padding(14.dp),
-                                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                                        ) {
-                                            Text(
-                                                text = "Troubleshooting Steps:",
-                                                color = OnBg,
-                                                fontSize = 12.sp,
-                                                fontWeight = FontWeight.Bold
-                                            )
-                                            if (isAvail && !hasP) {
-                                                Text(
-                                                    text = "1. NetCordon requires ADB shell permission to manage per-app network chains.\n2. Tap 'Authorize NetCordon' below to prompt Shizuku.",
-                                                    color = Dim,
-                                                    fontSize = 11.sp,
-                                                    lineHeight = 16.sp
-                                                )
-                                            } else {
-                                                Text(
-                                                    text = "1. Ensure Developer Options & Wireless Debugging are ON in Android Settings.\n2. Open Shizuku and tap 'Start via Wireless Debugging'.\n3. Return here and tap 'Test Connection' again.",
-                                                    color = Dim,
-                                                    fontSize = 11.sp,
-                                                    lineHeight = 16.sp
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        },
-                        confirmButton = {
-                            Button(
-                                onClick = {
-                                    showShizukuTestDialog = false
-                                    if (!shizukuTestSuccess) {
-                                        if (isAvail && !hasP) {
-                                            onGrantShizuku()
-                                        } else {
-                                            val launchIntent = ctx.packageManager.getLaunchIntentForPackage("moe.shizuku.privileged.api")
-                                            if (launchIntent != null) {
-                                                try {
-                                                    ctx.startActivity(launchIntent)
-                                                } catch (e: Exception) {
-                                                    onShowToast("Unable to open Shizuku")
-                                                }
-                                            } else {
-                                                try {
-                                                    ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://shizuku.rikka.app")))
-                                                } catch (e: Exception) {
-                                                    e.printStackTrace()
-                                                }
-                                            }
-                                        }
-                                    }
-                                },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(48.dp),
-                                shape = RoundedCornerShape(14.dp),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = if (shizukuTestSuccess) Green else if (isAvail) Yellow else Green
-                                )
-                            ) {
-                                if (shizukuTestSuccess) {
-                                    Icon(Icons.Default.CheckCircle, null, tint = OnGreen, modifier = Modifier.size(18.dp))
-                                    Spacer(Modifier.width(8.dp))
-                                    Text("Awesome, Got It", color = OnGreen, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                                } else if (isAvail) {
-                                    val onYellow = if (LocalThemeColors.current.isDark) Color(0xFF261800) else Color.White
-                                    Icon(Icons.Default.Security, null, tint = onYellow, modifier = Modifier.size(18.dp))
-                                    Spacer(Modifier.width(8.dp))
-                                    Text("Authorize NetCordon", color = onYellow, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                                } else {
-                                    Icon(Icons.AutoMirrored.Filled.Launch, null, tint = OnGreen, modifier = Modifier.size(18.dp))
-                                    Spacer(Modifier.width(8.dp))
-                                    Text("Open Shizuku App", color = OnGreen, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                                }
-                            }
-                        },
-                        dismissButton = if (!shizukuTestSuccess) {
-                            {
-                                TextButton(
-                                    onClick = { showShizukuTestDialog = false },
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Text("Dismiss", color = Dim, fontSize = 12.sp)
-                                }
-                            }
-                        } else null
-                    )
-                }
-            }
-        }
-        }
-
-        item { Spacer(Modifier.height(10.dp)) }
-
-        // Boot & System Permissions Card
-        if (settingsPage == "engine") {
-            item { SecHeader("System & Permissions") }
-            item {
-            SettingsCard {
-                PrefRow(
-                    label = "Start on Boot",
-                    sublabel = "Auto-start after reboot",
-                    icon = Icons.Default.PowerSettingsNew,
-                    iconTint = Blue,
-                    trailing = { NetCordonSwitch(checked = bootStart, onCheckedChange = onBoot) }
-                )
-                HorizontalDivider(color = Div)
-
-                listOf(
-                    Triple("Usage Access",         Icons.Default.DataUsage,           Pair(usageOk, onGrantUsage)),
-                    Triple("Notifications",        Icons.Default.Notifications,       Pair(notifOk, onGrantNotif)),
-                    Triple("Battery Unrestricted", Icons.Default.BatteryChargingFull, Pair(batteryOk, onGrantBattery))
-                ).forEachIndexed { i, (label, iconVec, statePair) ->
-                    val (granted, onGrant) = statePair
-                    PrefRow(
-                        label = label,
-                        sublabel = if (granted) "Granted" else "Tap to grant",
-                        icon = iconVec,
-                        iconTint = if (granted) Green else Yellow,
-                        trailing = {
-                            if (granted)
-                                Icon(Icons.Default.CheckCircle, null, tint = Green, modifier = Modifier.size(20.dp))
-                            else
-                                OutlinedButton(
-                                    onClick = onGrant,
-                                    shape = RoundedCornerShape(20.dp),
-                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = OnBg),
-                                    border = BorderStroke(1.2.dp, CardBorder),
-                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                                    modifier = Modifier.height(30.dp)
-                                ) { Text("Grant", fontSize = 12.sp) }
-                        }
-                    )
-                    if (i < 2) HorizontalDivider(color = Div)
-                }
-                HorizontalDivider(color = Div)
-                PrefRow(
-                    label = "Chain-3 Firewall Engine",
-                    sublabel = when (chain3Enabled) {
-                        true -> "Active · Kernel UID deny ready"
-                        false -> "Disabled · Tap Enable to restore"
-                        null -> "Connect Shizuku to check"
-                    },
-                    icon = Icons.Default.Security,
-                    iconTint = if (chain3Enabled == true) Green else if (chain3Enabled == false) Red else Dim,
-                    trailing = {
-                        when (chain3Enabled) {
-                            true -> Surface(
-                                shape = RoundedCornerShape(8.dp),
-                                color = Green.copy(alpha = 0.14f),
-                                border = BorderStroke(1.dp, Green.copy(alpha = 0.4f))
-                            ) {
-                                Text("ON", color = Green, fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp))
-                            }
-                            false -> OutlinedButton(
-                                onClick = onRepairChain3,
-                                shape = RoundedCornerShape(20.dp),
-                                border = BorderStroke(1.2.dp, Red.copy(alpha = 0.6f)),
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                                modifier = Modifier.height(30.dp)
-                            ) { Text("Enable", color = Red, fontSize = 11.sp, fontWeight = FontWeight.Bold) }
-                            null -> Text("—", color = Dim, fontSize = 12.sp)
-                        }
-                    }
-                )
-                HorizontalDivider(color = Div)
-                PrefRow(
-                    label = "Keep-Alive Guide",
-                    sublabel = "HyperOS / OEM autostart & lock",
-                    icon = Icons.Default.HealthAndSafety,
-                    iconTint = Blue,
-                    onClick = { showKeepAliveDialog = true },
-                    trailing = { Icon(Icons.Default.ChevronRight, null, tint = Dim, modifier = Modifier.size(18.dp)) }
-                )
-            }
-            if (showKeepAliveDialog) {
-                AlertDialog(
-                    onDismissRequest = { showKeepAliveDialog = false },
-                    containerColor = Surf,
-                    title = { Text("Keep NetCordon Alive", color = OnBg, fontSize = 16.sp, fontWeight = FontWeight.Bold) },
-                    text = {
-                        Text(
-                            text = "Some phones (Xiaomi/HyperOS, Oppo, Vivo, Realme) kill background apps when swiped away.\n\n" +
-                                "1. Open Recents → Long-press NetCordon → tap Lock icon.\n" +
-                                "2. App Info → Autostart / Background Autostart → ON.\n" +
-                                "3. Battery Saver → choose 'No restrictions'.",
-                            color = Dim,
-                            fontSize = 13.sp,
-                            lineHeight = 19.sp
-                        )
-                    },
-                    confirmButton = {
-                        Button(
-                            onClick = {
-                                showKeepAliveDialog = false
-                                try {
-                                    ctx.startActivity(
-                                        Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${ctx.packageName}"))
-                                    )
-                                } catch (_: Exception) {
-                                    onShowToast("Unable to open app info")
-                                }
-                            },
-                            colors = ButtonDefaults.buttonColors(containerColor = Green)
-                        ) { Text("Open App Info", color = OnGreen, fontWeight = FontWeight.Bold) }
-                    },
-                    dismissButton = {
-                        TextButton(onClick = { showKeepAliveDialog = false }) { Text("Close", color = Dim) }
-                    }
-                )
-            }
-        }
-        }
-
-        // ── 2. Protection ──
-        if (settingsPage == "protection") {
-            item {
-            SettingsCard {
-                PrefRow(
-                    label = "Leak Alerts",
-                    sublabel = "Warn on background activity",
-                    icon = Icons.Default.Warning,
-                    iconTint = Red,
-                    trailing = { NetCordonSwitch(checked = leakAlertsEnabled, onCheckedChange = onLeakAlertsChange) }
-                )
-                HorizontalDivider(color = Div)
-                PrefRow(
-                    label = "Screen-Off Shield",
-                    sublabel = "Strict lock while screen off",
-                    icon = Icons.Default.Lock,
-                    iconTint = Yellow,
-                    trailing = { NetCordonSwitch(checked = screenOffShield, onCheckedChange = onScreenOffShield) }
-                )
-                HorizontalDivider(color = Div)
-                PrefRow(
-                    label = "Mute Notifications",
-                    sublabel = "Silence blocked apps",
-                    icon = Icons.Default.NotificationsOff,
-                    iconTint = Blue,
-                    trailing = { NetCordonSwitch(checked = blockNotifs, onCheckedChange = onBlockNotifs) }
-                )
-                HorizontalDivider(color = Div)
-                PrefRow(
-                    label = "New App Shield Alerts",
-                    sublabel = "Prompt Allow / Shield / Blackout",
-                    icon = Icons.Default.NewReleases,
-                    iconTint = Green,
-                    trailing = { NetCordonSwitch(checked = newAppAlertsEnabled, onCheckedChange = onNewAppAlertsChange) }
-                )
-            }
-        }
-        }
-
-        // ── 3. Tools & Security ──
-        if (settingsPage == "tools") {
-            item {
-            SettingsCard {
-                PrefRow(
-                    label = "Speedometer Overlay",
-                    sublabel = if (floatingOn && !overlayGranted)
-                        "Overlay permission needed"
-                    else
-                        "Live speed bubble",
-                    icon = Icons.Default.Speed,
-                    iconTint = Green,
-                    trailing = {
-                        NetCordonSwitch(
-                            checked = floatingOn,
-                            onCheckedChange = { v ->
-                                floatingOn = v
-                                PrefsManager.setFloatingSpeedometerEnabled(ctx, v)
-                                if (v) {
-                                    if (Settings.canDrawOverlays(ctx)) {
-                                        overlayGranted = true
-                                        FloatingSpeedometerService.start(ctx)
-                                    } else {
-                                        if (ShizukuManager.hasShizukuPermission()) {
-                                            coroutineScope.launch(Dispatchers.IO) {
-                                                ShizukuManager.executeCommand("cmd appops set ${ctx.packageName} SYSTEM_ALERT_WINDOW allow")
-                                                withContext(Dispatchers.Main) {
-                                                    overlayGranted = Settings.canDrawOverlays(ctx)
-                                                    if (overlayGranted) {
-                                                        FloatingSpeedometerService.start(ctx)
-                                                    } else {
-                                                        val intent = Intent(
-                                                            Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                                                            Uri.parse("package:${ctx.packageName}")
-                                                        )
-                                                        try {
-                                                            ctx.startActivity(intent)
-                                                        } catch (e: Exception) {
-                                                            onShowToast("Unable to open overlay settings")
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        } else {
-                                            val intent = Intent(
-                                                Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                                                Uri.parse("package:${ctx.packageName}")
-                                            )
-                                            try {
-                                                ctx.startActivity(intent)
-                                            } catch (e: Exception) {
-                                                onShowToast("Unable to open overlay settings")
-                                            }
-                                        }
-                                    }
-                                } else {
-                                    FloatingSpeedometerService.stop(ctx)
-                                }
-                            }
-                        )
-                    }
-                )
-                if (floatingOn) {
-                    HorizontalDivider(color = Div)
-                    PrefRow(
-                        label = "Compact Speedometer",
-                        sublabel = "Speed only · Hide leak badge",
-                        icon = Icons.Default.Tune,
-                        iconTint = Blue,
-                        trailing = {
-                            NetCordonSwitch(
-                                checked = speedCompact,
-                                onCheckedChange = { v ->
-                                    speedCompact = v
-                                    PrefsManager.setSpeedometerCompact(ctx, v)
-                                    FloatingSpeedometerService.refresh(ctx)
-                                }
-                            )
-                        }
-                    )
-                    HorizontalDivider(color = Div)
-                    PrefRow(
-                        label = "Auto-Hide in Landscape",
-                        sublabel = "Hide bubble in games & videos",
-                        icon = Icons.Default.ScreenRotation,
-                        iconTint = Yellow,
-                        trailing = {
-                            NetCordonSwitch(
-                                checked = speedAutoHide,
-                                onCheckedChange = { v ->
-                                    speedAutoHide = v
-                                    PrefsManager.setSpeedometerAutoHideLandscape(ctx, v)
-                                    FloatingSpeedometerService.refresh(ctx)
-                                }
-                            )
-                        }
-                    )
-                }
-                HorizontalDivider(color = Div)
-                PrefRow(
-                    label = "App Lock",
-                    sublabel = "Biometric / PIN · Auto-lock",
-                    icon = Icons.Default.Fingerprint,
-                    iconTint = Blue,
-                    trailing = { NetCordonSwitch(checked = appLockEnabled, onCheckedChange = onAppLockChange) }
-                )
-                HorizontalDivider(color = Div)
-                PrefRow(
-                    label = "Logs",
-                    sublabel = if (logsCount == 1) "1 entry · View & clear" else "$logsCount entries · View & clear",
-                    icon = Icons.Default.Terminal,
-                    iconTint = Yellow,
-                    onClick = onOpenLogs,
-                    trailing = {
-                        Icon(Icons.Default.ChevronRight, null, tint = Dim, modifier = Modifier.size(18.dp))
-                    }
-                )
-            }
-        }
-        }
-
-        // ── 4. Backup ──
-        if (settingsPage == "backup") {
-            item {
-            var showImportConfirmDialog by remember { mutableStateOf(false) }
-            var importSummary by remember { mutableStateOf<ProfileImportSummary?>(null) }
-            var pendingJsonContent by remember { mutableStateOf("") }
-            var backupDialogMessage by remember { mutableStateOf("") }
-            var showBackupDialog by remember { mutableStateOf(false) }
-
-            val exportFileLauncher = rememberLauncherForActivityResult(
-                contract = ActivityResultContracts.CreateDocument("application/json")
-            ) { uri ->
-                if (uri != null) {
-                    try {
-                        val json = PrefsManager.exportProfileToJson(ctx)
-                        ctx.contentResolver.openOutputStream(uri)?.use { os ->
-                            os.write(json.toByteArray(Charsets.UTF_8))
-                        }
-                        backupDialogMessage = "✅ Profile exported successfully as a .json file!"
-                        showBackupDialog = true
-                    } catch (e: Exception) {
-                        backupDialogMessage = "Export failed: ${e.localizedMessage}"
-                        showBackupDialog = true
-                    }
-                }
-            }
-
-            val importFileLauncher = rememberLauncherForActivityResult(
-                contract = ActivityResultContracts.OpenDocument()
-            ) { uri ->
-                if (uri != null) {
-                    try {
-                        val inputStream = ctx.contentResolver.openInputStream(uri)
-                        val content = inputStream?.bufferedReader()?.use { it.readText() } ?: ""
-                        if (content.isNotEmpty()) {
-                            val summary = PrefsManager.parseProfileSummary(content)
-                            if (summary != null) {
-                                importSummary = summary
-                                pendingJsonContent = content
-                                showImportConfirmDialog = true
-                            } else {
-                                backupDialogMessage = "Invalid backup file: JSON format does not match NetCordon profile structure."
-                                showBackupDialog = true
-                            }
-                        }
-                    } catch (e: Exception) {
-                        backupDialogMessage = "Failed reading backup file: ${e.localizedMessage}"
-                        showBackupDialog = true
-                    }
-                }
-            }
-
-            SettingsCard {
-                PrefRow(
-                    label = "Export Profile",
-                    sublabel = "Save rules as .json",
-                    icon = Icons.Default.Upload,
-                    iconTint = Green,
-                    onClick = {
-                        try {
-                            exportFileLauncher.launch("NetCordon_Backup_${System.currentTimeMillis()}.json")
-                        } catch (e: Exception) {
-                            backupDialogMessage = "Unable to open document creator: ${e.localizedMessage}"
-                            showBackupDialog = true
-                        }
-                    },
-                    trailing = {
-                        Icon(Icons.Default.ChevronRight, null, tint = Dim, modifier = Modifier.size(18.dp))
-                    }
-                )
-
-                HorizontalDivider(color = Div)
-
-                PrefRow(
-                    label = "Import Profile",
-                    sublabel = "Restore from .json",
-                    icon = Icons.Default.Download,
-                    iconTint = Green,
-                    onClick = {
-                        try {
-                            importFileLauncher.launch(arrayOf("application/json", "text/*", "*/*"))
-                        } catch (e: Exception) {
-                            backupDialogMessage = "Unable to open document picker: ${e.localizedMessage}"
-                            showBackupDialog = true
-                        }
-                    },
-                    trailing = {
-                        Icon(Icons.Default.ChevronRight, null, tint = Dim, modifier = Modifier.size(18.dp))
-                    }
-                )
-
-                HorizontalDivider(color = Div)
-
-                val autoLabel = remember(autoBackupTs) {
-                    if (autoBackupTs > 0L) {
-                        val fmt = java.text.SimpleDateFormat("dd MMM, HH:mm", java.util.Locale.getDefault())
-                        "Last saved: ${fmt.format(java.util.Date(autoBackupTs))}"
-                    } else {
-                        "No snapshot yet"
-                    }
-                }
-                PrefRow(
-                    label = "Restore Auto-Backup",
-                    sublabel = autoLabel,
-                    icon = Icons.Default.Restore,
-                    iconTint = Blue,
-                    onClick = {
-                        val snapshot = PrefsManager.getAutoBackupJson(ctx)
-                        val summary = if (snapshot != null) PrefsManager.parseProfileSummary(snapshot) else null
-                        if (snapshot != null && summary != null) {
-                            importSummary = summary
-                            pendingJsonContent = snapshot
-                            showImportConfirmDialog = true
-                        } else {
-                            onShowToast("No auto-backup available yet")
-                        }
-                    },
-                    trailing = {
-                        Icon(Icons.Default.ChevronRight, null, tint = Dim, modifier = Modifier.size(18.dp))
-                    }
-                )
-            }
-
-            if (showImportConfirmDialog && importSummary != null) {
-                val s = importSummary!!
-                AlertDialog(
-                    onDismissRequest = { showImportConfirmDialog = false },
-                    containerColor = Surf,
-                    tonalElevation = 0.dp,
-                    shape = RoundedCornerShape(26.dp),
-                    title = null,
-                    text = {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(top = 8.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(14.dp)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(60.dp)
-                                    .background(Green.copy(alpha = 0.12f), CircleShape)
-                                    .border(1.5.dp, Green.copy(alpha = 0.35f), CircleShape),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Restore,
-                                    contentDescription = null,
-                                    tint = Green,
-                                    modifier = Modifier.size(30.dp)
-                                )
-                            }
-
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(3.dp)
-                            ) {
                                 Text(
-                                    text = "Restore Firewall Profile",
+                                    text = if (isSuccess) "Backup Updated" else "Notice",
                                     color = OnBg,
-                                    fontSize = 18.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    textAlign = TextAlign.Center
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Bold
                                 )
+
+                                Spacer(Modifier.height(4.dp))
+
                                 Text(
-                                    text = "Valid NetCordon backup profile detected",
+                                    text = backupDialogMessage,
                                     color = Dim,
-                                    fontSize = 12.sp,
+                                    fontSize = 10.5.sp,
+                                    lineHeight = 14.sp,
                                     textAlign = TextAlign.Center
                                 )
-                            }
 
-                            Column(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                DiagnosticMetricCard(
-                                    icon = Icons.Default.Block,
-                                    label = "Total Blackout",
-                                    detail = "${s.blackoutCount} apps strictly severed (0 KB/s)",
-                                    status = "${s.blackoutCount} APPS",
-                                    statusColor = Red
-                                )
-                                DiagnosticMetricCard(
-                                    icon = Icons.Default.Shield,
-                                    label = "Smart Shield",
-                                    detail = "${s.smartShieldCount} apps background-shielded",
-                                    status = "${s.smartShieldCount} APPS",
-                                    statusColor = Yellow
-                                )
-                                DiagnosticMetricCard(
-                                    icon = Icons.Default.Schedule,
-                                    label = "Automated Schedules",
-                                    detail = "${s.schedulesCount} timer triggers configured",
-                                    status = "${s.schedulesCount} TIMERS",
-                                    statusColor = Green
-                                )
-                                DiagnosticMetricCard(
-                                    icon = Icons.Default.DataUsage,
-                                    label = "Daily Data Quotas",
-                                    detail = "${s.quotasCount} per-app bandwidth limits",
-                                    status = "${s.quotasCount} QUOTAS",
-                                    statusColor = Green
-                                )
-                            }
+                                Spacer(Modifier.height(12.dp))
 
-                            Surface(
-                                color = Yellow.copy(alpha = 0.1f),
-                                shape = RoundedCornerShape(10.dp),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    Icon(Icons.Default.Warning, null, tint = Yellow, modifier = Modifier.size(16.dp))
-                                    Text(
-                                        text = "Replaces current rules",
-                                        color = OnBg.copy(alpha = 0.85f),
-                                        fontSize = 10.sp,
-                                        lineHeight = 14.sp
-                                    )
-                                }
-                            }
-                        }
-                    },
-                    confirmButton = {
-                        Button(
-                            onClick = {
-                                showImportConfirmDialog = false
-                                val success = PrefsManager.importProfileFromJson(ctx, pendingJsonContent)
-                                if (success) {
-                                    ScheduleReceiver.rescheduleAll(ctx)
-                                    floatingOn = PrefsManager.isFloatingSpeedometerEnabled(ctx)
-                                    if (floatingOn) FloatingSpeedometerService.start(ctx)
-                                    else FloatingSpeedometerService.stop(ctx)
-                                    onProfileRestored()
-                                    backupDialogMessage = "✅ Profile restored successfully! All firewall rules, schedules & quotas have been updated."
-                                } else {
-                                    backupDialogMessage = "❌ Failed restoring profile. Check JSON validity."
-                                }
-                                showBackupDialog = true
-                            },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(48.dp),
-                            shape = RoundedCornerShape(14.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = Green)
-                        ) {
-                            Icon(Icons.Default.CheckCircle, null, tint = OnGreen, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(8.dp))
-                            Text("Restore & Apply Profile", color = OnGreen, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                        }
-                    },
-                    dismissButton = {
-                        TextButton(
-                            onClick = { showImportConfirmDialog = false },
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text("Cancel", color = Dim, fontSize = 12.sp)
-                        }
-                    }
-                )
-            }
-
-            if (showBackupDialog) {
-                val isSuccess = backupDialogMessage.startsWith("✅") || backupDialogMessage.contains("successfully", ignoreCase = true)
-                AlertDialog(
-                    onDismissRequest = { showBackupDialog = false },
-                    containerColor = Surf,
-                    tonalElevation = 0.dp,
-                    shape = RoundedCornerShape(26.dp),
-                    title = null,
-                    text = {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(top = 8.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(14.dp)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(60.dp)
-                                    .background(
-                                        color = if (isSuccess) Green.copy(alpha = 0.12f) else Red.copy(alpha = 0.12f),
-                                        shape = CircleShape
-                                    )
-                                    .border(
-                                        width = 1.5.dp,
-                                        color = if (isSuccess) Green.copy(alpha = 0.35f) else Red.copy(alpha = 0.35f),
-                                        shape = CircleShape
+                                Button(
+                                    onClick = { showBackupDialog = false },
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = if (isSuccess) Green else Surf2,
+                                        contentColor = if (isSuccess) OnGreen else OnBg
                                     ),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = if (isSuccess) Icons.Default.CheckCircle else Icons.Default.Warning,
-                                    contentDescription = null,
-                                    tint = if (isSuccess) Green else Red,
-                                    modifier = Modifier.size(30.dp)
-                                )
-                            }
-
-                            Text(
-                                text = if (isSuccess) "Profile Backup & Restore" else "Operation Notice",
-                                color = OnBg,
-                                fontSize = 17.sp,
-                                fontWeight = FontWeight.Bold,
-                                textAlign = TextAlign.Center
-                            )
-
-                            Surface(
-                                color = Surf2,
-                                shape = RoundedCornerShape(14.dp),
-                                border = BorderStroke(1.dp, CardBorder),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Text(
-                                    text = backupDialogMessage.replace("✅ ", "").replace("❌ ", ""),
-                                    color = OnBg,
-                                    fontSize = 13.sp,
-                                    lineHeight = 19.sp,
-                                    textAlign = TextAlign.Center,
-                                    modifier = Modifier.padding(14.dp)
-                                )
-                            }
-                        }
-                    },
-                    confirmButton = {
-                        Button(
-                            onClick = { showBackupDialog = false },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(48.dp),
-                            shape = RoundedCornerShape(14.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = if (isSuccess) Green else Surf2
-                            )
-                        ) {
-                            if (isSuccess) {
-                                Icon(Icons.Default.CheckCircle, null, tint = OnGreen, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(8.dp))
-                                Text("Great, Got It", color = OnGreen, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                            } else {
-                                Text("Dismiss", color = OnBg, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                                    shape = RoundedCornerShape(9.dp),
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                                    modifier = Modifier.fillMaxWidth().height(32.dp)
+                                ) {
+                                    Text(if (isSuccess) "Got it" else "Dismiss", fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                                }
                             }
                         }
                     }
-                )
+                }
             }
         }
-        }
 
-        // ── 5. Appearance ──
+        // ── 5. Themes & Appearance Subpage ──
         if (settingsPage == "appearance") {
             item {
-            SettingsCard {
-                PrefRow(
-                    label = "Themes & Wallpapers",
-                    sublabel = "$activeThemeName · ${ThemeCatalog.all.size} themes · 18 wallpapers",
-                    icon = Icons.Default.ColorLens,
-                    iconTint = Green,
-                    onClick = onOpenThemesGallery,
-                    trailing = {
-                        Icon(Icons.Default.ChevronRight, null, tint = Dim, modifier = Modifier.size(18.dp))
-                    }
-                )
-                HorizontalDivider(color = Div)
-                PrefRow(
-                    label = "Dark Mode",
-                    sublabel = if (isDarkMode) (if (isAmoledMode) "Pure AMOLED black" else "Dark theme") else "Light theme",
-                    icon = if (isDarkMode) Icons.Default.DarkMode else Icons.Default.LightMode,
-                    iconTint = if (isDarkMode) Blue else Yellow,
-                    trailing = {
-                        NetCordonSwitch(checked = isDarkMode, onCheckedChange = onDarkModeChange)
-                    }
-                )
-                if (isDarkMode) {
-                    HorizontalDivider(color = Div)
-                    PrefRow(
-                        label = "Pure AMOLED Black",
-                        sublabel = "True #000000 background",
-                        icon = Icons.Default.Contrast,
-                        iconTint = OnBg,
-                        trailing = {
-                            NetCordonSwitch(checked = isAmoledMode, onCheckedChange = onAmoledModeChange)
-                        }
-                    )
-                }
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                    HorizontalDivider(color = Div)
-                    PrefRow(
-                        label = "Dynamic Color",
-                        sublabel = "Match wallpaper (Material You)",
-                        icon = Icons.Default.Palette,
+                NCGroupCard {
+                    NCActionRow(
+                        icon = Icons.Default.ColorLens,
+                        iconBg = ncIconTintBg(Green, tc.isDark),
                         iconTint = Green,
-                        trailing = {
-                            NetCordonSwitch(checked = useDynamicColor, onCheckedChange = onDynamicColorChange)
-                        }
+                        title = "Themes & Wallpapers",
+                        subtitle = "$activeThemeName · ${ThemeCatalog.all.size} themes",
+                        showChevron = true,
+                        onClick = onOpenThemesGallery
                     )
+                    NCGroupDivider()
+                    NCSwitchRow(
+                        icon = if (isDarkMode) Icons.Default.DarkMode else Icons.Default.LightMode,
+                        iconBg = ncIconTintBg(if (isDarkMode) Blue else p.amber, tc.isDark),
+                        iconTint = if (isDarkMode) Blue else p.amber,
+                        title = "Dark Mode",
+                        subtitle = if (isDarkMode) (if (isAmoledMode) "Pure AMOLED black" else "Dark theme") else "Light theme",
+                        checked = isDarkMode,
+                        onCheckedChange = onDarkModeChange
+                    )
+                    if (isDarkMode) {
+                        NCGroupDivider()
+                        NCSwitchRow(
+                            icon = Icons.Default.Contrast,
+                            iconBg = ncIconTintBg(OnBg, tc.isDark),
+                            iconTint = OnBg,
+                            title = "Pure AMOLED Black",
+                            subtitle = "True #000000 background",
+                            checked = isAmoledMode,
+                            onCheckedChange = onAmoledModeChange
+                        )
+                    }
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                        NCGroupDivider()
+                        NCSwitchRow(
+                            icon = Icons.Default.Palette,
+                            iconBg = ncIconTintBg(Green, tc.isDark),
+                            iconTint = Green,
+                            title = "Dynamic Color",
+                            subtitle = "Match wallpaper (Material You)",
+                            checked = useDynamicColor,
+                            onCheckedChange = onDynamicColorChange
+                        )
+                    }
                 }
             }
         }
-        }
 
-        item { Spacer(Modifier.height(10.dp)) }
-
-        item { Spacer(Modifier.height(10.dp)) }
-
-        // ── 6. About ──
+        // ── 6. About Subpage fallback (same compact CleanBar card) ──
         if (settingsPage == "about") {
             item {
-            var isCheckingUpdate by remember { mutableStateOf(false) }
-            var updateDialogState by remember { mutableStateOf<UpdateDialogState>(UpdateDialogState.Hidden) }
-            var updateDownloadJob by remember { mutableStateOf<Job?>(null) }
-            var showBugReportDialog by remember { mutableStateOf(false) }
-            var bugTitle by remember { mutableStateOf("") }
-            var bugDescription by remember { mutableStateOf("") }
-            var includeDeviceInfo by remember { mutableStateOf(true) }
-
-            val tcSettings = LocalThemeColors.current
-            val settingsUpdateColors = UpdateDialogColors(
-                isDark = tcSettings.isDark,
-                background = tcSettings.bg,
-                surface = tcSettings.surf,
-                surfaceVariant = tcSettings.surf2,
-                border = tcSettings.cardBorder,
-                text = tcSettings.onBg,
-                muted = tcSettings.dim,
-                accent = tcSettings.green,
-                onAccent = tcSettings.onGreen,
-                success = tcSettings.green,
-                onSuccess = tcSettings.onGreen,
-                error = tcSettings.red
-            )
-            val currentAppVersion = remember { AppUpdateManager.getCurrentVersion(ctx) }
-            val runUpdateCheck: () -> Unit = {
-                if (!isCheckingUpdate && updateDialogState !is UpdateDialogState.Downloading) {
-                    isCheckingUpdate = true
-                    coroutineScope.launch {
-                        val res = AppUpdateManager.checkForUpdate(ctx)
-                        isCheckingUpdate = false
-                        when {
-                            res.isUpdateAvailable -> updateDialogState = UpdateDialogState.Available(
-                                UpdateCardInfo(
-                                    latestVersion = res.latestVersion,
-                                    downloadUrl = res.downloadUrl,
-                                    releaseNotes = res.releaseNotes,
-                                    htmlUrl = res.htmlUrl
-                                )
-                            )
-                            res.noReleasePublished -> onShowToast("No GitHub release published yet (Current: ${res.currentVersion})")
-                            res.errorMessage != null -> onShowToast("Update check: ${res.errorMessage}")
-                            else -> onShowToast("You're on the latest version (${res.currentVersion}) 🚀")
-                        }
-                    }
-                }
-            }
-
-            SettingsCard {
-                PrefRow(
-                    label = "Check for Updates",
-                    sublabel = "v$currentAppVersion",
-                    icon = Icons.Default.SystemUpdate,
-                    iconTint = Green,
-                    onClick = runUpdateCheck,
-                    trailing = {
-                        if (isCheckingUpdate) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(20.dp),
-                                color = Green,
-                                strokeWidth = 2.dp
-                            )
-                        } else {
-                            OutlinedButton(
-                                onClick = runUpdateCheck,
-                                shape = RoundedCornerShape(20.dp),
-                                colors = ButtonDefaults.outlinedButtonColors(contentColor = Green),
-                                border = BorderStroke(1.2.dp, Green.copy(alpha = 0.5f)),
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                                modifier = Modifier.height(30.dp)
-                            ) {
-                                Text("Check", fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                            }
-                        }
-                    }
-                )
-                HorizontalDivider(color = Div)
-                PrefRow(
-                    label = "Report a Bug",
-                    sublabel = "GitHub issue",
-                    icon = Icons.Default.BugReport,
-                    iconTint = Red,
-                    onClick = { showBugReportDialog = true },
-                    trailing = {
-                        Icon(Icons.Default.ChevronRight, null, tint = Dim, modifier = Modifier.size(18.dp))
-                    }
-                )
-                HorizontalDivider(color = Div)
-                PrefRow(
-                    label = "Share App",
-                    sublabel = "Free & open-source",
-                    icon = Icons.Default.Share,
-                    iconTint = Blue,
-                    onClick = {
-                        try {
-                            val shareText = "🛡️ NetCordon — Free, open-source, rootless Android Firewall powered by Shizuku (Zero Root, Zero VPN, Zero Ads).\n\nhttps://github.com/sachinmandawi/NetCordon"
-                            val sendIntent = Intent(Intent.ACTION_SEND).apply {
-                                type = "text/plain"
-                                putExtra(Intent.EXTRA_SUBJECT, "NetCordon - Rootless Android Firewall")
-                                putExtra(Intent.EXTRA_TEXT, shareText)
-                            }
-                            ctx.startActivity(Intent.createChooser(sendIntent, "Share NetCordon"))
-                        } catch (e: Exception) {
-                            onShowToast("Unable to open share menu")
-                        }
-                    },
-                    trailing = {
-                        Icon(Icons.Default.ChevronRight, null, tint = Dim, modifier = Modifier.size(18.dp))
-                    }
-                )
-                HorizontalDivider(color = Div)
-                PrefRow(
-                    label = "GitHub",
-                    sublabel = "sachinmandawi/NetCordon",
-                    icon = Icons.Default.Code,
-                    iconTint = Green,
-                    onClick = {
-                        try {
-                            val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/sachinmandawi/NetCordon"))
-                            ctx.startActivity(intent)
-                        } catch (e: Exception) {
-                            e.printStackTrace()
-                        }
-                    },
-                    trailing = {
-                        Icon(Icons.Default.ChevronRight, null, tint = Dim, modifier = Modifier.size(18.dp))
-                    }
-                )
-            }
-
-            if (showBugReportDialog) {
-                AlertDialog(
-                    onDismissRequest = { showBugReportDialog = false },
-                    containerColor = Surf,
-                    shape = RoundedCornerShape(22.dp),
-                    title = {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Icon(Icons.Default.BugReport, null, tint = Red, modifier = Modifier.size(22.dp))
-                            Text("Report a Bug", color = OnBg, fontWeight = FontWeight.Bold, fontSize = 18.sp)
-                        }
-                    },
-                    text = {
-                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Text(
-                                text = "Pre-fills a GitHub issue. No token in app.",
-                                color = Dim,
-                                fontSize = 11.5.sp,
-                                lineHeight = 16.sp
-                            )
-                            OutlinedTextField(
-                                value = bugTitle,
-                                onValueChange = { bugTitle = it },
-                                label = { Text("Title", fontSize = 12.sp) },
-                                placeholder = { Text("e.g. Smart Shield didn't cut Wi-Fi", fontSize = 12.sp) },
-                                singleLine = true,
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                            OutlinedTextField(
-                                value = bugDescription,
-                                onValueChange = { bugDescription = it },
-                                label = { Text("What happened?", fontSize = 12.sp) },
-                                placeholder = { Text("Steps to reproduce & expected behavior", fontSize = 12.sp) },
-                                minLines = 3,
-                                maxLines = 5,
-                                modifier = Modifier.fillMaxWidth()
-                            )
+                NCGroupCard {
+                    NCActionRow(
+                        icon = Icons.Default.SystemUpdate,
+                        iconBg = ncIconTintBg(Green, tc.isDark),
+                        iconTint = Green,
+                        title = "Check for Updates",
+                        trailingContent = {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable { includeDeviceInfo = !includeDeviceInfo }
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Checkbox(
-                                    checked = includeDeviceInfo,
-                                    onCheckedChange = { includeDeviceInfo = it },
-                                    colors = CheckboxDefaults.colors(checkedColor = Green)
-                                )
-                                Text(
-                                    "Include device & permission info",
-                                    color = OnBg,
-                                    fontSize = 12.sp
-                                )
-                            }
-                        }
-                    },
-                    confirmButton = {
-                        Button(
-                            onClick = {
-                                val diagnostics = if (includeDeviceInfo) {
-                                    buildString {
-                                        appendLine("### Device & App Info")
-                                        appendLine("- **App**: NetCordon v$currentAppVersion (vc${BuildConfig.VERSION_CODE})")
-                                        appendLine("- **Android**: ${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT})")
-                                        appendLine("- **Device**: ${Build.MANUFACTURER} ${Build.MODEL}")
-                                        appendLine("- **Shizuku**: ${if (shizukuOk) "Connected" else if (ShizukuManager.isShizukuAvailable()) "Permission missing" else "Not running"}")
-                                        appendLine("- **Usage Access**: ${if (usageOk) "Granted" else "Missing"}")
-                                        appendLine("- **Notifications**: ${if (notifOk) "Granted" else "Missing"}")
-                                        appendLine("- **Battery Unrestricted**: ${if (batteryOk) "Yes" else "No"}")
-                                        appendLine("- **Overlay Permission**: ${if (overlayGranted) "Granted" else "Missing"}")
-                                        appendLine("- **Firewall Service**: ${if (serviceOn) "Active" else "Paused"}")
-                                    }.trim()
-                                } else ""
-                                val issueUrl = buildGitHubBugReportUrl(
-                                    title = bugTitle,
-                                    description = bugDescription,
-                                    diagnostics = diagnostics
-                                )
-                                showBugReportDialog = false
-                                try {
-                                    ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(issueUrl)))
-                                } catch (e: Exception) {
-                                    onShowToast("Unable to open GitHub")
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(Surf2)
+                                        .border(1.dp, CardBorder, RoundedCornerShape(8.dp))
+                                        .padding(horizontal = 7.5.dp, vertical = 2.5.dp)
+                                ) {
+                                    Text(
+                                        text = "v$currentAppVersion",
+                                        color = Dim,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1
+                                    )
                                 }
-                            },
-                            enabled = bugTitle.isNotBlank(),
-                            colors = ButtonDefaults.buttonColors(containerColor = Green, disabledContainerColor = Surf2)
-                        ) {
-                            Text("Open on GitHub", color = if (bugTitle.isNotBlank()) OnGreen else Dim, fontWeight = FontWeight.Bold)
-                        }
-                    },
-                    dismissButton = {
-                        TextButton(onClick = { showBugReportDialog = false }) {
-                            Text("Cancel", color = Dim)
-                        }
-                    }
-                )
-            }
-
-            // Update Available Dialog (shared clean dialogs)
-            fun startSettingsUpdateDownload(card: UpdateCardInfo) {
-                if (!card.downloadUrl.endsWith(".apk", ignoreCase = true)) {
-                    try {
-                        ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(card.htmlUrl.ifBlank { "https://github.com/sachinmandawi/NetCordon/releases" })))
-                    } catch (e: Exception) { e.printStackTrace() }
-                    updateDialogState = UpdateDialogState.Hidden
-                    return
+                                if (isCheckingUpdate) {
+                                    CircularProgressIndicator(
+                                        color = Green,
+                                        strokeWidth = 2.dp,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                } else {
+                                    Icon(Icons.Default.ChevronRight, null, tint = Dim, modifier = Modifier.size(18.dp))
+                                }
+                            }
+                        },
+                        onClick = runUpdateCheck
+                    )
+                    NCGroupDivider()
+                    NCActionRow(
+                        icon = Icons.Default.Share,
+                        iconBg = ncIconTintBg(p.violet, tc.isDark),
+                        iconTint = p.violet,
+                        title = "Share App",
+                        showChevron = true,
+                        onClick = shareAppAction
+                    )
+                    NCGroupDivider()
+                    NCActionRow(
+                        icon = Icons.Default.Code,
+                        iconBg = ncIconTintBg(p.mint, tc.isDark),
+                        iconTint = p.mint,
+                        title = "GitHub",
+                        trailingContent = {
+                            Icon(Icons.AutoMirrored.Filled.OpenInNew, null, tint = Dim, modifier = Modifier.size(16.dp))
+                        },
+                        onClick = { ncOpenUrl(ctx, NC_GITHUB_REPO_URL, onShowToast) }
+                    )
+                    NCGroupDivider()
+                    NCActionRow(
+                        icon = Icons.Default.BugReport,
+                        iconBg = ncIconTintBg(p.amber, tc.isDark),
+                        iconTint = p.amber,
+                        title = "Report Bug",
+                        trailingContent = {
+                            Icon(Icons.AutoMirrored.Filled.OpenInNew, null, tint = Dim, modifier = Modifier.size(16.dp))
+                        },
+                        onClick = { showBugReportDialog = true }
+                    )
                 }
-                updateDownloadJob?.cancel()
-                updateDialogState = UpdateDialogState.Downloading(card)
-                updateDownloadJob = coroutineScope.launch {
-                    val res = AppUpdateManager.downloadApkWithProgress(ctx, card.downloadUrl) { done, total ->
-                        updateDialogState = UpdateDialogState.Downloading(card, done, total)
-                    }
-                    res.onSuccess { file ->
-                        updateDialogState = UpdateDialogState.Ready(card, file)
-                    }.onFailure { err ->
-                        if (err !is CancellationException) {
-                            updateDialogState = UpdateDialogState.Failed(
-                                card,
-                                err.localizedMessage ?: "Download failed"
-                            )
-                        }
-                    }
-                }
-            }
-
-            when (val st = updateDialogState) {
-                is UpdateDialogState.Available -> UpdateAvailableDialog(
-                    currentVersion = currentAppVersion,
-                    update = st.update,
-                    appName = "NetCordon",
-                    colors = settingsUpdateColors,
-                    onDismiss = { updateDialogState = UpdateDialogState.Hidden },
-                    onDownload = { startSettingsUpdateDownload(st.update) }
-                )
-                is UpdateDialogState.Downloading,
-                is UpdateDialogState.Ready,
-                is UpdateDialogState.Failed -> UpdateDownloadDialog(
-                    currentVersion = currentAppVersion,
-                    state = st,
-                    appName = "NetCordon",
-                    colors = settingsUpdateColors,
-                    onCancel = {
-                        updateDownloadJob?.cancel()
-                        updateDialogState = UpdateDialogState.Hidden
-                    },
-                    onInstall = { apk ->
-                        val err = AppUpdateManager.installApk(ctx, apk)
-                        if (err != null) {
-                            val card = (st as? UpdateDialogState.Ready)?.update ?: return@UpdateDownloadDialog
-                            updateDialogState = UpdateDialogState.Failed(card, err)
-                        }
-                    },
-                    onRetry = {
-                        val card = (st as? UpdateDialogState.Failed)?.update ?: return@UpdateDownloadDialog
-                        startSettingsUpdateDownload(card)
-                    },
-                    onOpenBrowser = { url ->
-                        updateDialogState = UpdateDialogState.Hidden
-                        try {
-                            ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
-                        } catch (e: Exception) { e.printStackTrace() }
-                    },
-                    onDismiss = { updateDialogState = UpdateDialogState.Hidden }
-                )
-                UpdateDialogState.Hidden -> Unit
             }
         }
-        }
 
-        item { Spacer(Modifier.height(40.dp)) }
+        item { Spacer(Modifier.height(20.dp)) }
     }
 }
 
-/* ─── Settings Category Row (settings home list) ─── */
+/* ─── CleanBar-style UI Primitives for NetCordon Settings ─── */
 @Composable
-private fun CategoryRow(
-    title: String,
-    sublabel: String,
-    icon: androidx.compose.ui.graphics.vector.ImageVector? = null,
-    iconTint: Color = Green,
-    drawableRes: Int? = null,
-    sublabelTint: Color = Dim,
-    onClick: () -> Unit
-) {
-    Row(
-        modifier = Modifier.fillMaxWidth().clickable { onClick() }.padding(horizontal = 14.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        Box(
-            modifier = Modifier
-                .size(40.dp)
-                .clip(RoundedCornerShape(12.dp))
-                .background(iconTint.copy(alpha = 0.15f))
-                .border(1.dp, iconTint.copy(alpha = 0.35f), RoundedCornerShape(12.dp)),
-            contentAlignment = Alignment.Center
-        ) {
-            if (drawableRes != null) {
-                Icon(
-                    painterResource(id = drawableRes),
-                    contentDescription = null,
-                    tint = Color.Unspecified,
-                    modifier = Modifier.size(26.dp)
-                )
-            } else if (icon != null) {
-                Icon(icon, contentDescription = null, tint = iconTint, modifier = Modifier.size(22.dp))
-            }
-        }
-        Column(modifier = Modifier.weight(1f)) {
-            Text(title, color = OnBg, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-            Spacer(Modifier.height(2.dp))
-            Text(sublabel, color = sublabelTint, fontSize = 12.sp)
-        }
-        Icon(Icons.Default.ChevronRight, null, tint = Dim, modifier = Modifier.size(18.dp))
-    }
+private fun ncCardBg(): Color {
+    val tc = LocalThemeColors.current
+    return if (AppThemeMeta.hasArt) tc.surf.copy(alpha = 0.90f) else tc.surf
 }
 
 @Composable
-fun SettingsCard(content: @Composable ColumnScope.() -> Unit) {
-    Surface(
+private fun ncInsetBg(): Color {
+    val tc = LocalThemeColors.current
+    return if (tc.isDark) {
+        lerp(tc.bg, Color.Black, 0.28f)
+    } else {
+        lerp(tc.bg, tc.cardBorder, 0.42f)
+    }
+}
+
+private fun ncIconTintBg(color: Color, isDark: Boolean): Color =
+    color.copy(alpha = if (isDark) 0.16f else 0.13f)
+
+private fun ncReadableOn(color: Color): Color =
+    if (color.luminance() > 0.45f) Color(0xFF191919) else Color.White
+
+@Composable
+private fun NCSectionTitle(title: String) {
+    Text(
+        text = title.uppercase(),
+        color = Dim,
+        fontSize = 10.5.sp,
+        fontWeight = FontWeight.Bold,
+        letterSpacing = 1.sp,
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 14.dp),
-        shape = RoundedCornerShape(14.dp),
-        color = Surf,
-        border = BorderStroke(1.2.dp, CardBorder)
-    ) {
-        Column(content = content)
-    }
+            .padding(horizontal = 6.dp, vertical = 4.dp)
+    )
 }
 
-/* ─── Settings Section Header ─── */
 @Composable
-fun SecHeader(label: String) {
+private fun NCGroupCard(content: @Composable ColumnScope.() -> Unit) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(20.dp))
+            .background(ncCardBg()),
+        content = content
+    )
+}
+
+@Composable
+private fun NCGroupDivider(
+    startPadding: androidx.compose.ui.unit.Dp = 62.dp,
+    endPadding: androidx.compose.ui.unit.Dp = 14.dp
+) {
+    HorizontalDivider(
+        color = AppThemePalette.lineSoft,
+        thickness = 0.8.dp,
+        modifier = Modifier.padding(start = startPadding, end = endPadding)
+    )
+}
+
+@Composable
+private fun NCSwitchRow(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    iconBg: Color,
+    iconTint: Color,
+    title: String,
+    subtitle: String? = null,
+    checked: Boolean,
+    activeTrackColor: Color = AppThemePalette.accent,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    val tc = LocalThemeColors.current
     Row(
         modifier = Modifier
-            .padding(start = 16.dp, end = 16.dp, top = 20.dp, bottom = 6.dp),
+            .fillMaxWidth()
+            .clickable(
+                interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                indication = null
+            ) { onCheckedChange(!checked) }
+            .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
+        horizontalArrangement = Arrangement.SpaceBetween
     ) {
-        Box(
-            modifier = Modifier
-                .width(3.dp)
-                .height(14.dp)
-                .clip(RoundedCornerShape(2.dp))
-                .background(Green)
-        )
-        Text(
-            label,
-            color = Green,
-            fontSize = 12.sp,
-            fontWeight = FontWeight.Bold,
-            letterSpacing = 0.8.sp
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.weight(1f)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(iconBg),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(icon, contentDescription = null, tint = iconTint, modifier = Modifier.size(18.dp))
+            }
+            Spacer(Modifier.width(12.dp))
+            Column {
+                Text(
+                    text = title,
+                    color = OnBg,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (!subtitle.isNullOrBlank()) {
+                    Text(
+                        text = subtitle,
+                        color = Dim,
+                        fontSize = 11.5.sp,
+                        lineHeight = 14.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+        Spacer(Modifier.width(10.dp))
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = if (activeTrackColor == tc.green) tc.onGreen else ncReadableOn(activeTrackColor),
+                checkedTrackColor = activeTrackColor,
+                uncheckedThumbColor = tc.dim,
+                uncheckedTrackColor = tc.surf2,
+                uncheckedBorderColor = tc.cardBorder
+            )
         )
     }
 }
 
-/* ─── Settings Preference Row ─── */
 @Composable
-fun PrefRow(
-    label: String,
-    sublabel: String? = null,
+private fun NCActionRow(
     icon: androidx.compose.ui.graphics.vector.ImageVector? = null,
-    iconTint: Color = Green,
-    onClick: (() -> Unit)? = null,
-    trailing: (@Composable () -> Unit)? = null
+    drawableId: Int? = null,
+    iconBg: Color,
+    iconTint: Color = Color.Unspecified,
+    useRawDrawable: Boolean = false,
+    rawDrawableSize: androidx.compose.ui.unit.Dp = 20.dp,
+    title: String,
+    subtitle: String? = null,
+    badgeText: String? = null,
+    badgeTint: Color = Green,
+    showChevron: Boolean = false,
+    trailingContent: (@Composable () -> Unit)? = null,
+    onClick: () -> Unit
 ) {
+    val tc = LocalThemeColors.current
     Row(
-        modifier = Modifier.fillMaxWidth()
-            .then(if (onClick != null) Modifier.clickable { onClick() } else Modifier)
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(
+                interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                indication = null,
+                onClick = onClick
+            )
             .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp)
+        horizontalArrangement = Arrangement.SpaceBetween
     ) {
-        if (icon != null) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.weight(1f)
+        ) {
             Box(
                 modifier = Modifier
-                    .size(34.dp)
+                    .size(36.dp)
                     .clip(RoundedCornerShape(10.dp))
-                    .background(iconTint.copy(alpha = 0.13f))
-                    .border(1.dp, iconTint.copy(alpha = 0.25f), RoundedCornerShape(10.dp)),
+                    .background(iconBg),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(icon, null, tint = iconTint, modifier = Modifier.size(18.dp))
+                if (drawableId != null) {
+                    if (useRawDrawable) {
+                        Image(
+                            painter = painterResource(id = drawableId),
+                            contentDescription = null,
+                            modifier = Modifier.size(rawDrawableSize)
+                        )
+                    } else {
+                        Icon(
+                            painter = painterResource(id = drawableId),
+                            contentDescription = null,
+                            tint = iconTint,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                } else if (icon != null) {
+                    Icon(icon, contentDescription = null, tint = iconTint, modifier = Modifier.size(18.dp))
+                }
+            }
+            Spacer(Modifier.width(12.dp))
+            Column {
+                Text(
+                    text = title,
+                    color = OnBg,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (!subtitle.isNullOrBlank()) {
+                    Text(
+                        text = subtitle,
+                        color = Dim,
+                        fontSize = 11.5.sp,
+                        lineHeight = 14.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
         }
-        Column(modifier = Modifier.weight(1f)) {
-            Text(label, color = OnBg, fontSize = 14.5.sp, lineHeight = 19.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (sublabel != null)
-                Text(sublabel, color = Dim, fontSize = 11.5.sp, lineHeight = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 1.dp))
+        Spacer(Modifier.width(10.dp))
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            if (!badgeText.isNullOrBlank()) {
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(9.dp))
+                        .background(ncIconTintBg(badgeTint, tc.isDark))
+                        .padding(horizontal = 9.dp, vertical = 4.dp)
+                ) {
+                    Text(
+                        text = badgeText,
+                        color = badgeTint,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1
+                    )
+                }
+            }
+            if (trailingContent != null) {
+                trailingContent()
+            } else if (showChevron) {
+                Icon(Icons.Default.ChevronRight, contentDescription = null, tint = Dim, modifier = Modifier.size(18.dp))
+            }
         }
-        trailing?.invoke()
     }
 }
+
+private fun ncOpenUrl(ctx: Context, url: String, onShowToast: (String) -> Unit) {
+    try {
+        ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+    } catch (_: Exception) {
+        onShowToast("Cannot open link")
+    }
+}
+
+private fun ncBuildDiagnosticReport(
+    versionName: String,
+    shizukuOk: Boolean,
+    usageOk: Boolean,
+    notifOk: Boolean,
+    batteryOk: Boolean,
+    exactAlarmOk: Boolean,
+    overlayOk: Boolean,
+    serviceOn: Boolean,
+    logs: List<String>
+): String = buildString {
+    appendLine("NetCordon v$versionName (vc${BuildConfig.VERSION_CODE})")
+    appendLine("Android ${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT}) · ${Build.MANUFACTURER} ${Build.MODEL}")
+    appendLine("Firewall: ${if (serviceOn) "Active" else "Paused"}")
+    appendLine("Shizuku: ${if (shizukuOk) "OK" else if (ShizukuManager.isShizukuAvailable()) "No Perm" else "Stopped"}")
+    appendLine("Usage: ${if (usageOk) "OK" else "Missing"} · Notif: ${if (notifOk) "OK" else "Missing"} · Battery: ${if (batteryOk) "OK" else "Missing"}")
+    appendLine("Exact Alarms: ${if (exactAlarmOk) "OK" else "Missing"} · Overlay: ${if (overlayOk) "OK" else "Missing"}")
+    appendLine("────────────────────────────────")
+    if (logs.isEmpty()) {
+        appendLine("No log entries yet.")
+    } else {
+        logs.take(120).forEach { appendLine(it) }
+    }
+}.trimEnd()
 
 @Composable
 private fun DiagnosticMetricCard(
@@ -7180,44 +8025,44 @@ private fun DiagnosticMetricCard(
 ) {
     Surface(
         color = Surf2,
-        shape = RoundedCornerShape(12.dp),
+        shape = RoundedCornerShape(10.dp),
         border = BorderStroke(1.dp, CardBorder),
         modifier = Modifier.fillMaxWidth()
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 9.dp),
+                .padding(horizontal = 9.dp, vertical = 7.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Box(
                 modifier = Modifier
-                    .size(32.dp)
-                    .background(statusColor.copy(alpha = 0.12f), CircleShape),
+                    .size(26.dp)
+                    .background(statusColor.copy(alpha = 0.14f), CircleShape),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(icon, null, tint = statusColor, modifier = Modifier.size(16.dp))
+                Icon(icon, null, tint = statusColor, modifier = Modifier.size(13.dp))
             }
 
             Column(modifier = Modifier.weight(1f)) {
-                Text(label, color = OnBg, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                Text(detail, color = Dim, fontSize = 10.sp, lineHeight = 14.sp)
+                Text(label, color = OnBg, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                Text(detail, color = Dim, fontSize = 9.5.sp, lineHeight = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
 
-            Surface(
-                color = statusColor.copy(alpha = 0.15f),
-                shape = RoundedCornerShape(6.dp)
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(statusColor.copy(alpha = 0.15f))
+                    .padding(horizontal = 6.dp, vertical = 2.dp)
             ) {
                 Text(
                     text = status,
                     color = statusColor,
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                    fontSize = 9.sp,
+                    fontWeight = FontWeight.ExtraBold
                 )
             }
         }
     }
 }
-
