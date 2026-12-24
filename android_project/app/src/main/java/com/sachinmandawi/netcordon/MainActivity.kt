@@ -74,11 +74,17 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathMeasure
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
@@ -3831,83 +3837,243 @@ fun NetBtn(blocked: Boolean, onClick: () -> Unit, isWifi: Boolean) {
     }
 }
 
-/* ─── Lock Screen (Biometric & PIN Shield) ─── */
+/* ─── Lock Screen (#2 Frosted Bottom Sheet + Trace-Draw Fingerprint) ─── */
 @Composable
-fun LockScreen(onUnlockTap: () -> Unit) {
-    val pulseSec = remember { mutableFloatStateOf(0f) }
+private fun TraceFingerprintBadge(
+    tint: Color,
+    bgTint: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val timeSec = remember { mutableFloatStateOf(0f) }
     LaunchedEffect(Unit) {
         var startNanos = -1L
         while (true) {
             withFrameNanos { frameNanos ->
                 if (startNanos < 0L) startNanos = frameNanos
-                pulseSec.floatValue = (frameNanos - startNanos) / 1_000_000_000f
+                timeSec.floatValue = (frameNanos - startNanos) / 1_000_000_000f
             }
         }
     }
-    val wave = (kotlin.math.sin(pulseSec.floatValue * (2.0 * kotlin.math.PI / 2.8)).toFloat() + 1f) * 0.5f
-    val scale = 0.94f + wave * 0.12f
+    val ridges = remember {
+        val paths = listOf(
+            Path().apply {
+                moveTo(12f, 10f)
+                cubicTo(10.9f, 10f, 10f, 10.9f, 10f, 12f)
+                cubicTo(10f, 13.02f, 9.9f, 14.51f, 9.74f, 16f)
+            },
+            Path().apply {
+                moveTo(14f, 13.12f)
+                cubicTo(14f, 15.5f, 14f, 19.5f, 13f, 22f)
+            },
+            Path().apply {
+                moveTo(17.29f, 21.02f)
+                cubicTo(17.41f, 20.42f, 17.72f, 18.72f, 17.79f, 18f)
+            },
+            Path().apply {
+                arcTo(Rect(2f, 2f, 22f, 22f), 180f, 143.13f, forceMoveTo = true)
+            },
+            Path().apply {
+                moveTo(21.8f, 16f)
+                cubicTo(22f, 14f, 21.931f, 10.646f, 21.8f, 10f)
+            },
+            Path().apply {
+                moveTo(5f, 19.5f)
+                cubicTo(5.5f, 18f, 6f, 15f, 6f, 12f)
+                cubicTo(6f, 11.3f, 6.12f, 10.6f, 6.34f, 10f)
+            },
+            Path().apply {
+                moveTo(8.65f, 22f)
+                cubicTo(8.86f, 21.34f, 9.1f, 20.68f, 9.22f, 20f)
+            },
+            Path().apply {
+                arcTo(Rect(6f, 6f, 18f, 18f), 240f, 120f, forceMoveTo = true)
+                lineTo(18f, 14f)
+            }
+        )
+        paths.map { p ->
+            val m = PathMeasure().apply { setPath(p, false) }
+            Triple(p, m, m.length)
+        }
+    }
+    val segmentPath = remember { Path() }
 
-    Column(
+    Box(
+        modifier = modifier
+            .size(68.dp)
+            .clip(CircleShape)
+            .background(bgTint)
+            .border(1.dp, tint.copy(alpha = 0.24f), CircleShape)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        androidx.compose.foundation.Canvas(modifier = Modifier.size(36.dp)) {
+            val scaleFactor = size.minDimension / 24f
+            val period = 2.2f
+            val tBase = timeSec.floatValue
+            val strokeBase = Stroke(width = 1.95f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+            withTransform({
+                scale(scaleFactor, scaleFactor, pivot = Offset.Zero)
+            }) {
+                ridges.forEachIndexed { idx, (fullPath, measure, len) ->
+                    if (len <= 0f) return@forEachIndexed
+                    val stagger = (idx % 3) * 0.12f
+                    val phase = ((tBase - stagger) % period + period) % period / period
+                    val startFrac: Float
+                    val endFrac: Float
+                    val alpha: Float
+                    when {
+                        phase < 0.45f -> {
+                            val u = phase / 0.45f
+                            startFrac = 0f
+                            endFrac = u * u * (3f - 2f * u)
+                            alpha = 0.4f + 0.6f * endFrac
+                        }
+                        phase < 0.72f -> {
+                            startFrac = 0f
+                            endFrac = 1f
+                            alpha = 1f
+                        }
+                        else -> {
+                            val u = (phase - 0.72f) / 0.28f
+                            startFrac = u * u * (3f - 2f * u)
+                            endFrac = 1f
+                            alpha = 1f - 0.6f * startFrac
+                        }
+                    }
+                    drawPath(
+                        path = fullPath,
+                        color = tint.copy(alpha = 0.20f),
+                        style = strokeBase
+                    )
+                    segmentPath.reset()
+                    if (endFrac > startFrac && measure.getSegment(len * startFrac, len * endFrac, segmentPath, true)) {
+                        drawPath(
+                            path = segmentPath,
+                            color = tint.copy(alpha = alpha),
+                            style = strokeBase
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun LockScreen(onUnlockTap: () -> Unit) {
+    val isDark = BG.luminance() < 0.5f
+    Box(
         modifier = Modifier
             .fillMaxSize()
             .background(BG)
-            .statusBarsPadding()
-            .navigationBarsPadding()
-            .padding(28.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center
+            .clickable(onClick = onUnlockTap)
     ) {
-        Box(
+        // Privacy-safe abstract backdrop placeholder cards
+        Column(
             modifier = Modifier
-                .size(108.dp)
-                .graphicsLayer {
-                    scaleX = scale
-                    scaleY = scale
-                }
-                .clip(CircleShape)
-                .background(Green.copy(alpha = 0.15f)),
-            contentAlignment = Alignment.Center
+                .fillMaxSize()
+                .statusBarsPadding()
+                .padding(horizontal = 20.dp, vertical = 18.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Icon(
-                imageVector = Icons.Default.Lock,
-                contentDescription = "Lock",
-                tint = Green,
-                modifier = Modifier.size(52.dp)
+            Box(
+                modifier = Modifier
+                    .width(120.dp)
+                    .height(20.dp)
+                    .clip(RoundedCornerShape(7.dp))
+                    .background(Dim.copy(alpha = 0.14f))
             )
+            repeat(4) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(68.dp)
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(Surf.copy(alpha = 0.45f))
+                        .border(1.dp, CardBorder.copy(alpha = 0.45f), RoundedCornerShape(18.dp))
+                )
+            }
         }
 
-        Spacer(Modifier.height(26.dp))
-
-        Text(
-            text = "NetCordon Locked",
-            color = OnBg,
-            fontSize = 22.sp,
-            fontWeight = FontWeight.Bold
-        )
-
-        Spacer(Modifier.height(8.dp))
-
-        Text(
-            text = "Security Shield is active.\nAuthenticate with Biometrics or Device PIN to continue.",
-            color = Dim,
-            fontSize = 13.sp,
-            textAlign = TextAlign.Center,
-            lineHeight = 18.sp
-        )
-
-        Spacer(Modifier.height(36.dp))
-
-        Button(
-            onClick = onUnlockTap,
-            shape = RoundedCornerShape(12.dp),
-            colors = ButtonDefaults.buttonColors(containerColor = Green),
+        // Frosted dimmed scrim
+        Box(
             modifier = Modifier
+                .fillMaxSize()
+                .background(if (isDark) Color.Black.copy(alpha = 0.36f) else Color.White.copy(alpha = 0.52f))
+        )
+
+        // Bottom floating sheet (#2 Frosted Bottom Sheet)
+        Surface(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
                 .fillMaxWidth()
-                .height(50.dp)
+                .navigationBarsPadding()
+                .padding(horizontal = 10.dp, vertical = 12.dp),
+            shape = RoundedCornerShape(24.dp),
+            color = Surf,
+            tonalElevation = 0.dp,
+            shadowElevation = 14.dp,
+            border = BorderStroke(1.dp, CardBorder)
         ) {
-            Icon(Icons.Default.Fingerprint, null, tint = OnGreen, modifier = Modifier.size(20.dp))
-            Spacer(Modifier.width(8.dp))
-            Text("Unlock with Biometrics / PIN", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = OnGreen)
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 18.dp, vertical = 16.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Box(
+                    modifier = Modifier
+                        .width(32.dp)
+                        .height(4.dp)
+                        .clip(CircleShape)
+                        .background(Dim.copy(alpha = 0.28f))
+                )
+
+                Spacer(Modifier.height(16.dp))
+
+                TraceFingerprintBadge(
+                    tint = Green,
+                    bgTint = Green.copy(alpha = 0.14f),
+                    onClick = onUnlockTap
+                )
+
+                Spacer(Modifier.height(14.dp))
+
+                Text(
+                    text = "Unlock NetCordon",
+                    color = OnBg,
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold
+                )
+
+                Spacer(Modifier.height(4.dp))
+
+                Text(
+                    text = "Firewall & rules are locked",
+                    color = Dim,
+                    fontSize = 12.sp,
+                    textAlign = TextAlign.Center
+                )
+
+                Spacer(Modifier.height(18.dp))
+
+                Button(
+                    onClick = onUnlockTap,
+                    shape = CircleShape,
+                    colors = ButtonDefaults.buttonColors(containerColor = Green, contentColor = OnGreen),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(44.dp)
+                ) {
+                    Text(
+                        text = "Unlock with Biometrics",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = OnGreen
+                    )
+                }
+            }
         }
     }
 }
