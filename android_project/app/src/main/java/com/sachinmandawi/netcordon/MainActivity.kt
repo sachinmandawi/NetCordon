@@ -294,146 +294,6 @@ fun NetCordonSwitch(
     }
 }
 
-/* ─── Animated Splash Screen (Native Jetpack Compose) ─── */
-@Composable
-fun AnimatedSplashScreen(onFinish: () -> Unit) {
-    val logoScale = remember { Animatable(0.7f) }
-    val titleAlpha = remember { Animatable(0f) }
-    val titleOffsetY = remember { Animatable(18f) }
-    val subAlpha = remember { Animatable(0f) }
-    val progressBar = remember { Animatable(0f) }
-    val containerAlpha = remember { Animatable(1f) }
-    val containerScale = remember { Animatable(1f) }
-
-    LaunchedEffect(Unit) {
-        // 1. Spring scale logo immediately
-        launch {
-            logoScale.animateTo(
-                targetValue = 1f,
-                animationSpec = spring(
-                    dampingRatio = Spring.DampingRatioMediumBouncy,
-                    stiffness = Spring.StiffnessLow
-                )
-            )
-        }
-
-        // 2. Title fade and slide up
-        launch {
-            delay(120)
-            titleAlpha.animateTo(1f, tween(600))
-        }
-        launch {
-            delay(120)
-            titleOffsetY.animateTo(0f, spring(Spring.DampingRatioLowBouncy, Spring.StiffnessLow))
-        }
-
-        // 3. Subtitle fade
-        launch {
-            delay(240)
-            subAlpha.animateTo(1f, tween(600))
-        }
-
-        // 4. Progress bar fill smoothly across 2.4s
-        launch {
-            delay(80)
-            progressBar.animateTo(
-                targetValue = 1f,
-                animationSpec = tween(durationMillis = 2400, easing = LinearEasing)
-            )
-        }
-
-        // Hold on screen for full 2.8s
-        delay(2800)
-
-        // 5. Exit fade & scale transition
-        launch {
-            containerAlpha.animateTo(0f, tween(450, easing = FastOutSlowInEasing))
-        }
-        launch {
-            containerScale.animateTo(1.03f, tween(450, easing = FastOutSlowInEasing))
-        }
-        delay(450)
-        onFinish()
-    }
-
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(BG)
-            .graphicsLayer {
-                alpha = containerAlpha.value
-                scaleX = containerScale.value
-                scaleY = containerScale.value
-            },
-        contentAlignment = Alignment.Center
-    ) {
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center
-        ) {
-            // Flat App Logo (Spring Scale)
-            Image(
-                painter = painterResource(id = R.drawable.ic_app_logo),
-                contentDescription = "NetCordon",
-                modifier = Modifier
-                    .size(88.dp)
-                    .graphicsLayer {
-                        scaleX = logoScale.value
-                        scaleY = logoScale.value
-                    }
-                    .clip(RoundedCornerShape(24.dp))
-            )
-
-            Spacer(Modifier.height(20.dp))
-
-            // App Title (Slide Up & Fade)
-            Text(
-                text = "NetCordon",
-                color = OnBg,
-                fontSize = 28.sp,
-                fontWeight = FontWeight.Bold,
-                letterSpacing = 0.5.sp,
-                modifier = Modifier.graphicsLayer {
-                    alpha = titleAlpha.value
-                    translationY = titleOffsetY.value
-                }
-            )
-
-            Spacer(Modifier.height(6.dp))
-
-            // Subtitle (Staggered Fade)
-            Text(
-                text = "Intelligent App Firewall & Shield",
-                color = Dim,
-                fontSize = 13.sp,
-                letterSpacing = 0.2.sp,
-                modifier = Modifier.graphicsLayer {
-                    alpha = subAlpha.value
-                }
-            )
-
-            Spacer(Modifier.height(28.dp))
-
-            // Smooth Progress Bar
-            Box(
-                modifier = Modifier
-                    .width(140.dp)
-                    .height(3.dp)
-                    .clip(RoundedCornerShape(2.dp))
-                    .background(Div)
-                    .graphicsLayer { alpha = subAlpha.value }
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxHeight()
-                        .width((140 * progressBar.value).dp)
-                        .clip(RoundedCornerShape(2.dp))
-                        .background(Green)
-                )
-            }
-        }
-    }
-}
 class MainActivity : FragmentActivity() {
 
     var onShizukuPermissionResult: ((Boolean) -> Unit)? = null
@@ -510,17 +370,8 @@ class MainActivity : FragmentActivity() {
                 }
 
                 CompositionLocalProvider(LocalThemeColors provides themeColors) {
-                    val showSplash = androidx.compose.runtime.saveable.rememberSaveable {
-                        mutableStateOf(pendingInstallUpdatePath.value == null)
-                    }
-                    LaunchedEffect(pendingInstallUpdatePath.value) {
-                        if (pendingInstallUpdatePath.value != null) {
-                            showSplash.value = false
-                        }
-                    }
-
-                    LaunchedEffect(showSplash.value, isUnlocked.value) {
-                        if (!showSplash.value && !isUnlocked.value) {
+                    LaunchedEffect(isUnlocked.value) {
+                        if (!isUnlocked.value) {
                             try {
                                 if (BiometricLockManager.canAuthenticate(this@MainActivity)) {
                                     BiometricLockManager.authenticate(
@@ -545,69 +396,64 @@ class MainActivity : FragmentActivity() {
                     }
 
                     Box(modifier = Modifier.fillMaxSize().background(BG).then(wallpaperMod)) {
-                        if (!showSplash.value) {
-                            if (!isUnlocked.value) {
-                                LockScreen(
-                                    onUnlockTap = {
-                                        try {
-                                            BiometricLockManager.authenticate(
-                                                activity = this@MainActivity,
-                                                onSuccess = { isUnlocked.value = true },
-                                                onError = { /* Keep lock screen visible for retry */ }
-                                            )
-                                        } catch (e: Exception) {
-                                            android.util.Log.e("MainActivity", "Manual unlock tap error", e)
-                                        }
+                        if (!isUnlocked.value) {
+                            LockScreen(
+                                onUnlockTap = {
+                                    try {
+                                        BiometricLockManager.authenticate(
+                                            activity = this@MainActivity,
+                                            onSuccess = { isUnlocked.value = true },
+                                            onError = { /* Keep lock screen visible for retry */ }
+                                        )
+                                    } catch (e: Exception) {
+                                        android.util.Log.e("MainActivity", "Manual unlock tap error", e)
                                     }
-                                )
-                            } else {
-                                Box(
-                                    modifier = Modifier.fillMaxSize()
-                                ) {
-                                    NetCordonApp(
-                                        isDarkMode = isDark,
-                                        isAmoledMode = isAmoled,
-                                        useDynamicColor = useDynamic,
-                                        themeSelection = themeSelection,
-                                        activeThemeName = meta.displayName,
-                                        onDarkModeChange = { newMode ->
-                                            val target = if (newMode) ThemeMode.DARK else ThemeMode.LIGHT
-                                            themePrefs.setMode(target)
-                                            PrefsManager.setDarkMode(this@MainActivity, newMode)
-                                            PrefsManager.setDynamicColorEnabled(this@MainActivity, false)
-                                        },
-                                        onAmoledModeChange = { enabled ->
-                                            isAmoledState.value = enabled
-                                            PrefsManager.setAmoledMode(this@MainActivity, enabled)
-                                        },
-                                        onDynamicColorChange = { enabled ->
-                                            PrefsManager.setDynamicColorEnabled(this@MainActivity, enabled)
-                                            themePrefs.setMode(if (enabled) ThemeMode.MATERIAL else if (isDark) ThemeMode.DARK else ThemeMode.LIGHT)
-                                        },
-                                        onSetThemeMode = { mode ->
-                                            themePrefs.setMode(mode)
-                                            PrefsManager.setDynamicColorEnabled(this@MainActivity, mode == ThemeMode.MATERIAL)
-                                            if (mode == ThemeMode.DARK || mode == ThemeMode.LIGHT) {
-                                                PrefsManager.setDarkMode(this@MainActivity, mode == ThemeMode.DARK)
-                                            }
-                                        },
-                                        onSelectTheme = { spec ->
-                                            themePrefs.selectTheme(spec)
-                                            PrefsManager.setDynamicColorEnabled(this@MainActivity, false)
-                                            PrefsManager.setDarkMode(this@MainActivity, spec.dark)
-                                        },
-                                        onReloadThemePrefs = {
-                                            themePrefs.refresh()
-                                            isAmoledState.value = PrefsManager.isAmoledMode(this@MainActivity)
-                                        },
-                                        pendingInstallUpdatePath = pendingInstallUpdatePath.value,
-                                        onConsumeInstallUpdatePath = { pendingInstallUpdatePath.value = null }
-                                    )
                                 }
+                            )
+                        } else {
+                            Box(
+                                modifier = Modifier.fillMaxSize()
+                            ) {
+                                NetCordonApp(
+                                    isDarkMode = isDark,
+                                    isAmoledMode = isAmoled,
+                                    useDynamicColor = useDynamic,
+                                    themeSelection = themeSelection,
+                                    activeThemeName = meta.displayName,
+                                    onDarkModeChange = { newMode ->
+                                        val target = if (newMode) ThemeMode.DARK else ThemeMode.LIGHT
+                                        themePrefs.setMode(target)
+                                        PrefsManager.setDarkMode(this@MainActivity, newMode)
+                                        PrefsManager.setDynamicColorEnabled(this@MainActivity, false)
+                                    },
+                                    onAmoledModeChange = { enabled ->
+                                        isAmoledState.value = enabled
+                                        PrefsManager.setAmoledMode(this@MainActivity, enabled)
+                                    },
+                                    onDynamicColorChange = { enabled ->
+                                        PrefsManager.setDynamicColorEnabled(this@MainActivity, enabled)
+                                        themePrefs.setMode(if (enabled) ThemeMode.MATERIAL else if (isDark) ThemeMode.DARK else ThemeMode.LIGHT)
+                                    },
+                                    onSetThemeMode = { mode ->
+                                        themePrefs.setMode(mode)
+                                        PrefsManager.setDynamicColorEnabled(this@MainActivity, mode == ThemeMode.MATERIAL)
+                                        if (mode == ThemeMode.DARK || mode == ThemeMode.LIGHT) {
+                                            PrefsManager.setDarkMode(this@MainActivity, mode == ThemeMode.DARK)
+                                        }
+                                    },
+                                    onSelectTheme = { spec ->
+                                        themePrefs.selectTheme(spec)
+                                        PrefsManager.setDynamicColorEnabled(this@MainActivity, false)
+                                        PrefsManager.setDarkMode(this@MainActivity, spec.dark)
+                                    },
+                                    onReloadThemePrefs = {
+                                        themePrefs.refresh()
+                                        isAmoledState.value = PrefsManager.isAmoledMode(this@MainActivity)
+                                    },
+                                    pendingInstallUpdatePath = pendingInstallUpdatePath.value,
+                                    onConsumeInstallUpdatePath = { pendingInstallUpdatePath.value = null }
+                                )
                             }
-                        }
-                        if (showSplash.value) {
-                            AnimatedSplashScreen(onFinish = { showSplash.value = false })
                         }
                     }
                 }
