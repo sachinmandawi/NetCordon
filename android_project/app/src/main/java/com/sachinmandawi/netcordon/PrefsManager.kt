@@ -51,6 +51,9 @@ object PrefsManager {
     private const val KEY_AMOLED_MODE           = "amoled_mode_enabled"
     private const val KEY_DYNAMIC_COLOR         = "dynamic_color_enabled"
     private const val KEY_AUTO_BACKUP_TIME      = "auto_backup_timestamp"
+    private const val KEY_UPDATE_NOTIFS_ENABLED = "update_notifications_enabled"
+    private const val KEY_LAST_UPDATE_CHECK_MS  = "last_update_check_ms"
+    private const val KEY_LAST_NOTIFIED_UPDATE_VER = "last_notified_update_version"
     private const val AUTO_BACKUP_FILE          = "auto_backup_profile.json"
 
     private fun getPrefs(context: Context): SharedPreferences {
@@ -767,6 +770,31 @@ object PrefsManager {
 
     fun getAutoBackupTimestamp(context: Context): Long {
         return getPrefs(context).getLong(KEY_AUTO_BACKUP_TIME, 0L)
+    }
+
+    /* ── Update Check Notifications ── */
+    fun isUpdateNotificationsEnabled(context: Context): Boolean {
+        return getPrefs(context).getBoolean(KEY_UPDATE_NOTIFS_ENABLED, true)
+    }
+
+    fun setUpdateNotificationsEnabled(context: Context, enabled: Boolean) {
+        getPrefs(context).edit().putBoolean(KEY_UPDATE_NOTIFS_ENABLED, enabled).apply()
+    }
+
+    fun getLastUpdateCheckMs(context: Context): Long {
+        return getPrefs(context).getLong(KEY_LAST_UPDATE_CHECK_MS, 0L)
+    }
+
+    fun setLastUpdateCheckMs(context: Context, timestampMs: Long) {
+        getPrefs(context).edit().putLong(KEY_LAST_UPDATE_CHECK_MS, timestampMs).apply()
+    }
+
+    fun getLastNotifiedUpdateVersion(context: Context): String {
+        return getPrefs(context).getString(KEY_LAST_NOTIFIED_UPDATE_VER, "") ?: ""
+    }
+
+    fun setLastNotifiedUpdateVersion(context: Context, versionTag: String) {
+        getPrefs(context).edit().putString(KEY_LAST_NOTIFIED_UPDATE_VER, versionTag).apply()
     }
 
     /* ── Backup & Restore Firewall Profiles (Export / Import JSON) ── */

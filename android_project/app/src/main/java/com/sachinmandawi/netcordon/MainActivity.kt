@@ -53,6 +53,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.res.painterResource
@@ -438,10 +440,12 @@ class MainActivity : FragmentActivity() {
         }
     }
     private val isUnlocked = mutableStateOf(true)
+    private val pendingInstallUpdatePath = mutableStateOf<String?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        handleUpdateInstallIntent(intent)
         isUnlocked.value = !PrefsManager.isAppLockEnabled(this)
         Shizuku.addRequestPermissionResultListener(shizukuPermListener)
 
@@ -500,7 +504,14 @@ class MainActivity : FragmentActivity() {
                 }
 
                 CompositionLocalProvider(LocalThemeColors provides themeColors) {
-                    val showSplash = androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(true) }
+                    val showSplash = androidx.compose.runtime.saveable.rememberSaveable {
+                        mutableStateOf(pendingInstallUpdatePath.value == null)
+                    }
+                    LaunchedEffect(pendingInstallUpdatePath.value) {
+                        if (pendingInstallUpdatePath.value != null) {
+                            showSplash.value = false
+                        }
+                    }
 
                     LaunchedEffect(showSplash.value, isUnlocked.value) {
                         if (!showSplash.value && !isUnlocked.value) {
@@ -582,7 +593,9 @@ class MainActivity : FragmentActivity() {
                                         onReloadThemePrefs = {
                                             themePrefs.refresh()
                                             isAmoledState.value = PrefsManager.isAmoledMode(this@MainActivity)
-                                        }
+                                        },
+                                        pendingInstallUpdatePath = pendingInstallUpdatePath.value,
+                                        onConsumeInstallUpdatePath = { pendingInstallUpdatePath.value = null }
                                     )
                                 }
                             }
@@ -594,6 +607,20 @@ class MainActivity : FragmentActivity() {
                 }
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleUpdateInstallIntent(intent)
+    }
+
+    private fun handleUpdateInstallIntent(intent: Intent?) {
+        val path = intent?.getStringExtra(UpdateNotifier.EXTRA_INSTALL_UPDATE_PATH)
+            ?.takeIf { it.isNotBlank() }
+            ?: return
+        intent.removeExtra(UpdateNotifier.EXTRA_INSTALL_UPDATE_PATH)
+        pendingInstallUpdatePath.value = path
     }
 
     override fun onStop() {
@@ -750,7 +777,9 @@ fun NetCordonApp(
     onDynamicColorChange: (Boolean) -> Unit = {},
     onSetThemeMode: (ThemeMode) -> Unit = {},
     onSelectTheme: (com.sachinmandawi.netcordon.themes.ThemeSpec) -> Unit = {},
-    onReloadThemePrefs: () -> Unit = {}
+    onReloadThemePrefs: () -> Unit = {},
+    pendingInstallUpdatePath: String? = null,
+    onConsumeInstallUpdatePath: () -> Unit = {}
 ) {
     val ctx = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
@@ -778,7 +807,26 @@ fun NetCordonApp(
         }
     }
 
-    // Auto update check (24h cooldown)
+    LaunchedEffect(pendingInstallUpdatePath) {
+        val path = pendingInstallUpdatePath ?: return@LaunchedEffect
+        onConsumeInstallUpdatePath()
+        UpdateNotifier.cancelNotification(ctx)
+        val apkFile = java.io.File(path)
+        val cacheCanonical = runCatching { ctx.cacheDir.canonicalPath }.getOrNull()
+        val fileCanonical = runCatching { apkFile.canonicalPath }.getOrNull()
+        if (apkFile.exists() && cacheCanonical != null && fileCanonical != null &&
+            fileCanonical.startsWith(cacheCanonical + java.io.File.separator)
+        ) {
+            val err = AppUpdateManager.installApk(ctx, apkFile)
+            if (err != null) {
+                showModernToast(err)
+            }
+        } else {
+            showModernToast("Update file not found — please download again")
+        }
+    }
+
+    // Auto update check (12h cooldown) + background notification scheduler
     val tc = LocalThemeColors.current
     val updateColors = UpdateDialogColors(
         isDark = tc.isDark,
@@ -798,12 +846,8 @@ fun NetCordonApp(
     var autoUpdateState by remember { mutableStateOf<UpdateDialogState>(UpdateDialogState.Hidden) }
     var autoUpdateJob by remember { mutableStateOf<Job?>(null) }
     LaunchedEffect(Unit) {
-        val prefs = ctx.getSharedPreferences("netcordon_prefs", android.content.Context.MODE_PRIVATE)
-        val now = System.currentTimeMillis()
-        val last = prefs.getLong("last_update_check_ms", 0L)
-        if (now - last < 24L * 60L * 60L * 1000L) return@LaunchedEffect
-        val res = AppUpdateManager.checkForUpdate(ctx)
-        prefs.edit().putLong("last_update_check_ms", System.currentTimeMillis()).apply()
+        UpdateNotifier.syncSchedule(ctx)
+        val res = UpdateNotifier.checkAndNotify(ctx, notifyIfAvailable = false) ?: return@LaunchedEffect
         if (res.isUpdateAvailable) {
             autoUpdateState = UpdateDialogState.Available(
                 UpdateCardInfo(
@@ -993,11 +1037,65 @@ fun NetCordonApp(
     }
 
     /* ── Navigation ── */
-    var screen      by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("home") } // home | analytics | logs | settings
+    val mainTabs    = remember { listOf("home", "schedules", "analytics", "settings") }
+    var screen      by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("home") } // home | schedules | analytics | settings | logs | themes | set_*
+    var logsOrigin  by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("settings") }
+    val isMainTab   = screen in mainTabs
+    val pagerState  = rememberPagerState(
+        initialPage = mainTabs.indexOf(screen).coerceAtLeast(0),
+        pageCount = { mainTabs.size }
+    )
+    var programmaticScrollTarget by remember { mutableStateOf<Int?>(null) }
     val settingsListState = rememberLazyListState()
     var searching   by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
     var selectedAppForPolicy by remember { mutableStateOf<AppInfo?>(null) }
+
+    val navigateToTab: (String) -> Unit = { newTab ->
+        val targetIdx = mainTabs.indexOf(newTab)
+        if (targetIdx >= 0) {
+            val wasMainTab = screen in mainTabs
+            if (searching) {
+                searching = false
+                searchQuery = ""
+            }
+            if (screen != newTab) {
+                screen = newTab
+            }
+            if (pagerState.currentPage != targetIdx) {
+                coroutineScope.launch {
+                    programmaticScrollTarget = targetIdx
+                    try {
+                        if (wasMainTab) {
+                            pagerState.animateScrollToPage(targetIdx)
+                        } else {
+                            pagerState.scrollToPage(targetIdx)
+                        }
+                    } finally {
+                        if (programmaticScrollTarget == targetIdx) {
+                            programmaticScrollTarget = null
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(pagerState) {
+        snapshotFlow { Triple(pagerState.currentPage, pagerState.settledPage, pagerState.isScrollInProgress) }
+            .collect { (current, settled, scrolling) ->
+                if (screen in mainTabs && programmaticScrollTarget == null && !scrolling && current == settled) {
+                    val tab = mainTabs[settled]
+                    if (screen != tab) {
+                        if (searching) {
+                            searching = false
+                            searchQuery = ""
+                        }
+                        screen = tab
+                    }
+                }
+            }
+    }
 
     /* ── App list (Loaded asynchronously on IO thread) ── */
     var apps by remember { mutableStateOf(listOf<AppInfo>()) }
@@ -1034,6 +1132,7 @@ fun NetCordonApp(
     var appLockEnabled      by remember { mutableStateOf(PrefsManager.isAppLockEnabled(ctx)) }
     var leakAlertsEnabled   by remember { mutableStateOf(PrefsManager.isLeakAlertsEnabled(ctx)) }
     var newAppAlertsEnabled by remember { mutableStateOf(PrefsManager.isNewAppAlertsEnabled(ctx)) }
+    var updateNotifsEnabled by remember { mutableStateOf(PrefsManager.isUpdateNotificationsEnabled(ctx)) }
 
     /* ── Service sync helper ── */
     fun syncService(updatedApps: List<AppInfo>) {
@@ -1203,63 +1302,38 @@ fun NetCordonApp(
                                 }
                             }
                         } else {
-                            Spacer(Modifier.width(14.dp))
-                            Image(
-                                painter = painterResource(id = R.drawable.ic_app_logo),
-                                contentDescription = "NetCordon",
-                                modifier = Modifier.size(28.dp).clip(RoundedCornerShape(8.dp))
-                            )
-                            Spacer(Modifier.width(9.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
-                                ) {
-                                    Box {
-                                        Text(
-                                            "NetCordon",
-                                            color = OnBg,
-                                            fontSize = 17.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            maxLines = 1
+                            Spacer(Modifier.width(16.dp))
+                            Row(
+                                modifier = Modifier.weight(1f),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box {
+                                    Text(
+                                        "NetCordon",
+                                        color = OnBg,
+                                        fontSize = 18.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1
+                                    )
+                                    when (seasonalEvent) {
+                                        SeasonalEvent.CHRISTMAS -> SantaHatOverlay(
+                                            modifier = Modifier.offset(x = (-6).dp, y = (-7).dp)
                                         )
-                                        when (seasonalEvent) {
-                                            SeasonalEvent.CHRISTMAS -> SantaHatOverlay(
-                                                modifier = Modifier.offset(x = (-6).dp, y = (-7).dp)
-                                            )
-                                            SeasonalEvent.NEW_YEAR -> NewYearSparkleOverlay(
-                                                modifier = Modifier
-                                                    .align(Alignment.TopEnd)
-                                                    .offset(x = 11.dp, y = (-3).dp)
-                                            )
-                                            SeasonalEvent.REPUBLIC_DAY, SeasonalEvent.NONE -> Unit
-                                        }
-                                    }
-                                    if (seasonalEvent == SeasonalEvent.REPUBLIC_DAY) {
-                                        WavingFlagOverlay()
+                                        SeasonalEvent.NEW_YEAR -> NewYearSparkleOverlay(
+                                            modifier = Modifier
+                                                .align(Alignment.TopEnd)
+                                                .offset(x = 10.dp, y = (-3).dp)
+                                        )
+                                        SeasonalEvent.REPUBLIC_DAY, SeasonalEvent.NONE -> Unit
                                     }
                                 }
-                                // Status pill inline (+ compact seasonal badge when active)
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                    ) {
-                                        Box(modifier = Modifier.size(5.dp).clip(CircleShape).background(if (serviceOn) Green else Yellow))
-                                        Text(
-                                            text = if (serviceOn) "Firewall Active" else "Paused",
-                                            color = if (serviceOn) Green else Yellow,
-                                            fontSize = 11.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            maxLines = 1
-                                        )
-                                    }
-                                    if (seasonalEvent != SeasonalEvent.NONE) {
-                                        SeasonalHeaderPill(event = seasonalEvent, isDark = tc.isDark)
-                                    }
+                                if (seasonalEvent == SeasonalEvent.REPUBLIC_DAY) {
+                                    Spacer(Modifier.width(6.dp))
+                                    WavingFlagOverlay()
+                                }
+                                if (seasonalEvent != SeasonalEvent.NONE) {
+                                    Spacer(Modifier.width(if (seasonalEvent == SeasonalEvent.NEW_YEAR) 14.dp else 8.dp))
+                                    SeasonalHeaderPill(event = seasonalEvent, isDark = tc.isDark)
                                 }
                             }
 
@@ -1312,9 +1386,9 @@ fun NetCordonApp(
                     HorizontalDivider(color = CardBorder)
                 }
             }
-            "schedules" -> SubToolbar("Firewall Schedules", onBack = { screen = "home" })
-            "analytics" -> SubToolbar("Network Analytics", onBack = { screen = "home" })
-            "logs" -> SubToolbar("Logs", onBack = { screen = "settings" }) {
+            "schedules" -> SubToolbar("Firewall Schedules", onBack = { navigateToTab("home") })
+            "analytics" -> SubToolbar("Network Analytics", onBack = { navigateToTab("home") })
+            "logs" -> SubToolbar("Logs", onBack = { screen = logsOrigin }) {
                 IconButton(onClick = {
                     if (logs.isEmpty()) {
                         showModernToast("No logs to copy")
@@ -1338,14 +1412,14 @@ fun NetCordonApp(
                     Icon(Icons.Default.Delete, null, tint = OnBg.copy(alpha = 0.8f))
                 }
             }
-            "settings" -> SubToolbar("Settings", onBack = { screen = "home" })
+            "settings" -> SubToolbar("Settings", onBack = { navigateToTab("home") })
             "set_engine" -> SubToolbar("Permissions", onBack = { screen = "settings" })
             "set_protection" -> SubToolbar("Protection", onBack = { screen = "settings" })
             "set_tools" -> SubToolbar("Tools & Security", onBack = { screen = "settings" })
             "set_backup" -> SubToolbar("Backup", onBack = { screen = "settings" })
             "set_appearance" -> SubToolbar("Themes", onBack = { screen = "settings" })
             "set_about" -> SubToolbar("About", onBack = { screen = "settings" })
-            "themes" -> SubToolbar("Themes & Wallpapers", onBack = { screen = "settings" })
+            "themes" -> SubToolbar("Themes & Wallpapers", onBack = { screen = "set_appearance" })
         }
 
         /* ── Native Android System Back Navigation ── */
@@ -1355,364 +1429,401 @@ fun NetCordonApp(
                     searching = false
                     searchQuery = ""
                 }
-                screen == "themes" || screen == "logs" || screen.startsWith("set_") -> screen = "settings"
-                screen != "home" -> screen = "home"
+                screen == "logs" -> screen = logsOrigin
+                screen == "themes" -> screen = "set_appearance"
+                screen.startsWith("set_") -> screen = "settings"
+                screen != "home" -> navigateToTab("home")
             }
+        }
+
+        /* ── Shared Settings Screen renderer ── */
+        val renderSettings: @Composable (String) -> Unit = { settingsPageKey ->
+            SettingsScreen(
+                isDarkMode = isDarkMode, onDarkModeChange = onDarkModeChange,
+                isAmoledMode = isAmoledMode, onAmoledModeChange = onAmoledModeChange,
+                useDynamicColor = useDynamicColor, onDynamicColorChange = onDynamicColorChange,
+                activeThemeName = activeThemeName,
+                onOpenThemesGallery = { screen = "themes" },
+                onOpenLogs = { origin ->
+                    logsOrigin = origin
+                    screen = "logs"
+                },
+                logs = logs,
+                logsCount = logs.size,
+                onClearLogs = {
+                    logs.clear()
+                    coroutineScope.launch(Dispatchers.IO) { PersistentLogManager.clear(ctx) }
+                },
+                settingsPage = settingsPageKey,
+                onOpenCategory = { screen = it },
+                settingsListState = settingsListState,
+                bootStart = bootStart, blockNotifs = blockNotifs, screenOffShield = screenOffShield,
+                appLockEnabled = appLockEnabled, serviceOn = serviceOn,
+                chain3Enabled = chain3Enabled, onRepairChain3 = repairChain3,
+                newAppAlertsEnabled = newAppAlertsEnabled,
+                onNewAppAlertsChange = { v ->
+                    newAppAlertsEnabled = v
+                    PrefsManager.setNewAppAlertsEnabled(ctx, v)
+                    PrefsManager.saveAutoBackupAsync(ctx)
+                    pushLog("${timestamp()}  I  Alerts: New App Shield ${if (v) "Enabled" else "Disabled"}")
+                },
+                updateNotifsEnabled = updateNotifsEnabled,
+                onUpdateNotifsChange = { v ->
+                    updateNotifsEnabled = v
+                    PrefsManager.setUpdateNotificationsEnabled(ctx, v)
+                    UpdateNotifier.syncSchedule(ctx)
+                    if (v && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !hasNotificationPerm(ctx)) {
+                        notifLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+                    }
+                },
+                shizukuOk = shizukuOk, usageOk = usageOk, notifOk = notifOk, batteryOk = batteryOk,
+                exactAlarmOk = exactAlarmOk, overlayOk = overlayOk,
+                onBoot = { bootStart = it; PrefsManager.setStartOnBoot(ctx, it); PrefsManager.saveAutoBackupAsync(ctx) },
+                onBlockNotifs = { v ->
+                    blockNotifs = v
+                    PrefsManager.setBlockNotifications(ctx, v)
+                    syncService(apps)
+                },
+                onScreenOffShield = { v ->
+                    screenOffShield = v
+                    PrefsManager.setScreenOffShield(ctx, v)
+                    pushLog("${timestamp()}  I  Rule: Screen Lock Auto-Shield ${if (v) "Enabled" else "Disabled"}")
+                },
+                onAppLockChange = { enabled ->
+                    val lockAct = ctx.findActivity() as? FragmentActivity
+                    if (lockAct != null && BiometricLockManager.canAuthenticate(ctx)) {
+                        BiometricLockManager.authenticate(
+                            activity = lockAct,
+                            title = if (enabled) "Enable App Lock" else "Disable App Lock",
+                            subtitle = "Authenticate to update NetCordon lock settings",
+                            onSuccess = {
+                                appLockEnabled = enabled
+                                PrefsManager.setAppLockEnabled(ctx, enabled)
+                                pushLog("${timestamp()}  I  Security: Biometric & PIN Lock ${if (enabled) "Enabled" else "Disabled"}")
+                            },
+                            onError = {
+                                pushLog("${timestamp()}  W  Security: Biometric authentication cancelled")
+                            }
+                        )
+                    } else {
+                        appLockEnabled = enabled
+                        PrefsManager.setAppLockEnabled(ctx, enabled)
+                    }
+                },
+                leakAlertsEnabled = leakAlertsEnabled,
+                onLeakAlertsChange = { v ->
+                    leakAlertsEnabled = v
+                    PrefsManager.setLeakAlertsEnabled(ctx, v)
+                    pushLog("${timestamp()}  I  Radar: Background Leak Alerts ${if (v) "Enabled" else "Disabled"}")
+                },
+                onGrantUsage   = { usageLauncher.launch(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)) },
+                onGrantNotif   = { if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) notifLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS) else notifOk = true },
+                onGrantBattery = triggerBatteryGrant,
+                onGrantShizuku = { Shizuku.requestPermission(1001) },
+                onGrantExactAlarm = {
+                    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+                        exactAlarmOk = true
+                        showModernToast("Always allowed on this Android version")
+                    } else {
+                        try {
+                            ctx.startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM).apply {
+                                data = Uri.parse("package:${ctx.packageName}")
+                            })
+                        } catch (_: Exception) {
+                            try {
+                                ctx.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                                    data = Uri.parse("package:${ctx.packageName}")
+                                })
+                            } catch (_: Exception) {
+                                showModernToast("Could not open alarm settings")
+                            }
+                        }
+                    }
+                },
+                onGrantOverlay = {
+                    if (hasOverlayPerm(ctx)) {
+                        overlayOk = true
+                        try {
+                            ctx.startActivity(Intent(
+                                Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                Uri.parse("package:${ctx.packageName}")
+                            ))
+                        } catch (_: Exception) {
+                            showModernToast("Unable to open overlay settings")
+                        }
+                    } else if (ShizukuManager.hasShizukuPermission()) {
+                        coroutineScope.launch(Dispatchers.IO) {
+                            ShizukuManager.executeCommand("cmd appops set ${ctx.packageName} SYSTEM_ALERT_WINDOW allow")
+                            withContext(Dispatchers.Main) {
+                                overlayOk = hasOverlayPerm(ctx)
+                                if (!overlayOk) {
+                                    try {
+                                        ctx.startActivity(Intent(
+                                            Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                            Uri.parse("package:${ctx.packageName}")
+                                        ))
+                                    } catch (_: Exception) {
+                                        showModernToast("Unable to open overlay settings")
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        try {
+                            ctx.startActivity(Intent(
+                                Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                Uri.parse("package:${ctx.packageName}")
+                            ))
+                        } catch (_: Exception) {
+                            showModernToast("Unable to open overlay settings")
+                        }
+                    }
+                },
+                onRestoreDefaults = {
+                    val prevSchedules = PrefsManager.getSchedules(ctx)
+                    val prevShielded = apps.filter { it.isShielded }
+                    prevSchedules.forEach { ScheduleReceiver.cancel(ctx, it.id) }
+                    FloatingSpeedometerService.stop(ctx)
+                    PrefsManager.resetAllSettings(ctx)
+                    UpdateNotifier.syncSchedule(ctx)
+                    ctx.getSharedPreferences("netcordon_theme_prefs", Context.MODE_PRIVATE).edit().clear().apply()
+                    coroutineScope.launch(Dispatchers.IO) {
+                        PersistentLogManager.clear(ctx)
+                        if (ShizukuManager.hasShizukuPermission() && prevShielded.isNotEmpty()) {
+                            val resetRules = prevShielded.map {
+                                ShizukuManager.BatchAppRule(
+                                    packageName = it.packageName,
+                                    uid = it.uid,
+                                    mode = AppIsolationMode.ALLOWED,
+                                    isForeground = true,
+                                    strictBackground = false
+                                )
+                            }
+                            ShizukuManager.applyBatchIsolationRules(
+                                resetRules,
+                                blockNotifications = false,
+                                enableChain3 = false
+                            )
+                        }
+                        val reloaded = fetchInstalledApps(ctx)
+                        withContext(Dispatchers.Main) {
+                            logs.clear()
+                            apps = reloaded
+                            bootStart = PrefsManager.isStartOnBoot(ctx)
+                            serviceOn = PrefsManager.isServiceEnabled(ctx)
+                            showPkg = PrefsManager.isShowPkg(ctx)
+                            blockNotifs = PrefsManager.isBlockNotifications(ctx)
+                            screenOffShield = PrefsManager.isScreenOffShield(ctx)
+                            appLockEnabled = PrefsManager.isAppLockEnabled(ctx)
+                            leakAlertsEnabled = PrefsManager.isLeakAlertsEnabled(ctx)
+                            newAppAlertsEnabled = PrefsManager.isNewAppAlertsEnabled(ctx)
+                            updateNotifsEnabled = PrefsManager.isUpdateNotificationsEnabled(ctx)
+                            if (serviceOn) {
+                                syncService(reloaded)
+                            } else {
+                                try {
+                                    ctx.startService(Intent(ctx, AppShieldService::class.java).apply {
+                                        action = AppShieldService.ACTION_STOP
+                                    })
+                                } catch (_: Exception) {
+                                }
+                            }
+                            NetCordonTileService.requestTileRefresh(ctx)
+                            onReloadThemePrefs()
+                            showModernToast("All defaults restored")
+                        }
+                    }
+                },
+                onProfileRestored = {
+                    coroutineScope.launch(Dispatchers.IO) {
+                        val reloaded = fetchInstalledApps(ctx)
+                        withContext(Dispatchers.Main) {
+                            apps = reloaded
+                            syncService(reloaded)
+                            screenOffShield = PrefsManager.isScreenOffShield(ctx)
+                            blockNotifs = PrefsManager.isBlockNotifications(ctx)
+                            leakAlertsEnabled = PrefsManager.isLeakAlertsEnabled(ctx)
+                            newAppAlertsEnabled = PrefsManager.isNewAppAlertsEnabled(ctx)
+                            updateNotifsEnabled = PrefsManager.isUpdateNotificationsEnabled(ctx)
+                            bootStart = PrefsManager.isStartOnBoot(ctx)
+                            showPkg = PrefsManager.isShowPkg(ctx)
+                            onReloadThemePrefs()
+                            FloatingSpeedometerService.refresh(ctx)
+                        }
+                    }
+                },
+                onShowToast = showModernToast
+            )
         }
 
         /* ── Screen Content ── */
         Box(modifier = Modifier.weight(1f)) {
-            when (screen) {
-                "home" -> HomeContent(
-                    apps            = filtered,
-                    showPkg         = showPkg,
-                    shizukuOk       = shizukuOk,
-                    chain3Enabled   = chain3Enabled,
-                    serviceOn       = serviceOn,
-                    onShizukuRetry  = {
-                        shizukuOk = ShizukuManager.isShizukuAvailable() && ShizukuManager.hasShizukuPermission()
-                        if (shizukuOk) {
-                            coroutineScope.launch(Dispatchers.IO) {
-                                val c3 = ShizukuManager.isChain3Enabled()
-                                withContext(Dispatchers.Main) { chain3Enabled = c3 }
-                            }
-                        }
-                    },
-                    onGrantShizuku  = { Shizuku.requestPermission(1001) },
-                    onRepairChain3  = repairChain3,
-                    onOpenPolicy    = { app -> selectedAppForPolicy = app },
-                    onBulkApply     = { selectedPkgs, mode ->
-                        if (selectedPkgs.isEmpty()) return@HomeContent
-                        coroutineScope.launch(Dispatchers.IO) {
-                            val wifiBlocked = (mode == AppIsolationMode.TOTAL_BLACKOUT)
-                            val dataBlocked = (mode == AppIsolationMode.TOTAL_BLACKOUT)
-                            val isSmart = (mode == AppIsolationMode.SMART_SHIELD)
-                            val isBlack = (mode == AppIsolationMode.TOTAL_BLACKOUT)
-                            val targetApps = apps.filter { selectedPkgs.contains(it.packageName) }
-                            val batchRules = mutableListOf<ShizukuManager.BatchAppRule>()
-                            for (a in targetApps) {
-                                PrefsManager.setAppIsolationMode(ctx, a.packageName, mode)
-                                if (mode == AppIsolationMode.ALLOWED) {
-                                    PrefsManager.setAppWifiBlocked(ctx, a.packageName, false)
-                                    PrefsManager.setAppDataBlocked(ctx, a.packageName, false)
-                                } else if (mode == AppIsolationMode.TOTAL_BLACKOUT) {
-                                    PrefsManager.setAppWifiBlocked(ctx, a.packageName, true)
-                                    PrefsManager.setAppDataBlocked(ctx, a.packageName, true)
-                                }
-                                batchRules.add(
-                                    ShizukuManager.BatchAppRule(
-                                        packageName = a.packageName,
-                                        uid = a.uid,
-                                        mode = mode,
-                                        isForeground = (mode == AppIsolationMode.ALLOWED),
-                                        strictBackground = a.strictBackground
-                                    )
-                                )
-                            }
-                            withContext(Dispatchers.Main) {
-                                val nextApps = apps.map { a ->
-                                    if (!selectedPkgs.contains(a.packageName)) a
-                                    else a.copy(
-                                        isSmartShield = isSmart,
-                                        isBlackout = isBlack,
-                                        wifiBlocked = if (mode == AppIsolationMode.SMART_SHIELD) a.wifiBlocked else wifiBlocked,
-                                        dataBlocked = if (mode == AppIsolationMode.SMART_SHIELD) a.dataBlocked else dataBlocked
-                                    )
-                                }
-                                apps = nextApps
-                                syncService(nextApps)
-                            }
-                            val ok = if (serviceOn && batchRules.isNotEmpty()) {
-                                ShizukuManager.applyBatchIsolationRules(
-                                    batchRules,
-                                    blockNotifications = if (mode == AppIsolationMode.ALLOWED) false else blockNotifs,
-                                    enableChain3 = (mode != AppIsolationMode.ALLOWED)
-                                )
-                            } else true
-                            val label = when (mode) {
-                                AppIsolationMode.ALLOWED -> "Allowed"
-                                AppIsolationMode.SMART_SHIELD -> "Smart Shield"
-                                AppIsolationMode.TOTAL_BLACKOUT -> "Total Blackout"
-                            }
-                            withContext(Dispatchers.Main) {
-                                showModernToast("${targetApps.size} app(s) → $label")
-                                pushLog("${timestamp()}  ${if (ok) "I" else "W"}  Bulk: ${targetApps.size} app(s) -> $label")
-                            }
-                        }
-                    }
-                )
-                "schedules" -> SchedulesScreen(apps = apps)
-                "analytics" -> AnalyticsScreen(apps = apps)
-                "logs"     -> LogsScreen(logs)
-                "set_donate" -> com.sachinmandawi.donate.DonateScreen(
-                    config = com.sachinmandawi.donate.DonateConfig(
-                        appName = "NetCordon",
-                        buyMeACoffeeUrl = "https://buymeacoffee.com/smandavi202",
-                        githubRepoUrl = "https://github.com/sachinmandawi/NetCordon",
-                        description = "Free, open-source & ad-free. If NetCordon helps you, your support keeps updates coming.",
-                        otherMethods = listOf(
-                            com.sachinmandawi.donate.DonateMethodPresets.upi("darkcaptain@ybl", com.sachinmandawi.netcordon.R.drawable.ic_upi),
-                            com.sachinmandawi.donate.DonateMethodPresets.binancePay("1138545342", com.sachinmandawi.netcordon.R.drawable.ic_binance)
-                        )
-                    ),
-                    coffeeIconRes = com.sachinmandawi.netcordon.R.drawable.ic_buymeacoffee,
-                    onBack = { screen = "settings" },
-                    onOpenUrl = { url -> try { ctx.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url))) } catch (_: Exception) {} },
-                    onCopyLink = { url ->
-                        try {
-                            val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
-                            cm?.setPrimaryClip(android.content.ClipData.newPlainText("Link", url))
-                            showModernToast("Link copied: $url")
-                        } catch (_: Exception) { showModernToast("Unable to copy Link") }
-                    },
-                    onCopyMethod = { label, value ->
-                        try {
-                            val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
-                            cm?.setPrimaryClip(android.content.ClipData.newPlainText(label, value))
-                            showModernToast("$label copied: $value")
-                        } catch (_: Exception) { showModernToast("Unable to copy $label") }
-                    },
-                    onShareApp = {
-                        try {
-                            val sendIntent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
-                                type = "text/plain"
-                                putExtra(android.content.Intent.EXTRA_TEXT, "https://github.com/sachinmandawi/NetCordon")
-                            }
-                            ctx.startActivity(android.content.Intent.createChooser(sendIntent, "Share NetCordon"))
-                        } catch (_: Exception) {}
-                    },
-                    onReportBug = {
-                        try { ctx.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("https://github.com/sachinmandawi/NetCordon/issues"))) } catch (_: Exception) {}
-                    },
-                    palette = com.sachinmandawi.donate.DonatePalette.fromColorScheme(MaterialTheme.colorScheme, isDark = isDarkMode)
-                )
-                "settings", "set_engine", "set_protection", "set_tools", "set_backup", "set_appearance", "set_about" -> SettingsScreen(
-                    isDarkMode = isDarkMode, onDarkModeChange = onDarkModeChange,
-                    isAmoledMode = isAmoledMode, onAmoledModeChange = onAmoledModeChange,
-                    useDynamicColor = useDynamicColor, onDynamicColorChange = onDynamicColorChange,
-                    activeThemeName = activeThemeName,
-                    onOpenThemesGallery = { screen = "themes" },
-                    onOpenSchedules = { screen = "schedules" },
-                    onOpenLogs = { screen = "logs" },
-                    logs = logs,
-                    logsCount = logs.size,
-                    onClearLogs = {
-                        logs.clear()
-                        coroutineScope.launch(Dispatchers.IO) { PersistentLogManager.clear(ctx) }
-                    },
-                    settingsPage = when (screen) {
-                        "set_engine" -> "engine"
-                        "set_protection" -> "protection"
-                        "set_tools" -> "tools"
-                        "set_backup" -> "backup"
-                        "set_appearance" -> "appearance"
-                        "set_about" -> "about"
-                        else -> "home"
-                    },
-                    onOpenCategory = { screen = it },
-                    settingsListState = settingsListState,
-                    bootStart = bootStart, blockNotifs = blockNotifs, screenOffShield = screenOffShield,
-                    appLockEnabled = appLockEnabled, serviceOn = serviceOn,
-                    chain3Enabled = chain3Enabled, onRepairChain3 = repairChain3,
-                    newAppAlertsEnabled = newAppAlertsEnabled,
-                    onNewAppAlertsChange = { v ->
-                        newAppAlertsEnabled = v
-                        PrefsManager.setNewAppAlertsEnabled(ctx, v)
-                        PrefsManager.saveAutoBackupAsync(ctx)
-                        pushLog("${timestamp()}  I  Alerts: New App Shield ${if (v) "Enabled" else "Disabled"}")
-                    },
-                    shizukuOk = shizukuOk, usageOk = usageOk, notifOk = notifOk, batteryOk = batteryOk,
-                    exactAlarmOk = exactAlarmOk, overlayOk = overlayOk,
-                    onBoot = { bootStart = it; PrefsManager.setStartOnBoot(ctx, it); PrefsManager.saveAutoBackupAsync(ctx) },
-                    onBlockNotifs = { v ->
-                        blockNotifs = v
-                        PrefsManager.setBlockNotifications(ctx, v)
-                        syncService(apps)
-                    },
-                    onScreenOffShield = { v ->
-                        screenOffShield = v
-                        PrefsManager.setScreenOffShield(ctx, v)
-                        pushLog("${timestamp()}  I  Rule: Screen Lock Auto-Shield ${if (v) "Enabled" else "Disabled"}")
-                    },
-                    onAppLockChange = { enabled ->
-                        val act = ctx.findActivity() as? FragmentActivity
-                        if (act != null && BiometricLockManager.canAuthenticate(ctx)) {
-                            BiometricLockManager.authenticate(
-                                activity = act,
-                                title = if (enabled) "Enable App Lock" else "Disable App Lock",
-                                subtitle = "Authenticate to update NetCordon lock settings",
-                                onSuccess = {
-                                    appLockEnabled = enabled
-                                    PrefsManager.setAppLockEnabled(ctx, enabled)
-                                    pushLog("${timestamp()}  I  Security: Biometric & PIN Lock ${if (enabled) "Enabled" else "Disabled"}")
-                                },
-                                onError = {
-                                    pushLog("${timestamp()}  W  Security: Biometric authentication cancelled")
-                                }
-                            )
-                        } else {
-                            appLockEnabled = enabled
-                            PrefsManager.setAppLockEnabled(ctx, enabled)
-                        }
-                    },
-                    leakAlertsEnabled = leakAlertsEnabled,
-                    onLeakAlertsChange = { v ->
-                        leakAlertsEnabled = v
-                        PrefsManager.setLeakAlertsEnabled(ctx, v)
-                        pushLog("${timestamp()}  I  Radar: Background Leak Alerts ${if (v) "Enabled" else "Disabled"}")
-                    },
-                    onGrantUsage   = { usageLauncher.launch(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)) },
-                    onGrantNotif   = { if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) notifLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS) else notifOk = true },
-                    onGrantBattery = triggerBatteryGrant,
-                    onGrantShizuku = { Shizuku.requestPermission(1001) },
-                    onGrantExactAlarm = {
-                        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
-                            exactAlarmOk = true
-                            showModernToast("Always allowed on this Android version")
-                        } else {
-                            try {
-                                ctx.startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM).apply {
-                                    data = Uri.parse("package:${ctx.packageName}")
-                                })
-                            } catch (_: Exception) {
-                                try {
-                                    ctx.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
-                                        data = Uri.parse("package:${ctx.packageName}")
-                                    })
-                                } catch (_: Exception) {
-                                    showModernToast("Could not open alarm settings")
-                                }
-                            }
-                        }
-                    },
-                    onGrantOverlay = {
-                        if (hasOverlayPerm(ctx)) {
-                            overlayOk = true
-                            try {
-                                ctx.startActivity(Intent(
-                                    Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                                    Uri.parse("package:${ctx.packageName}")
-                                ))
-                            } catch (_: Exception) {
-                                showModernToast("Unable to open overlay settings")
-                            }
-                        } else if (ShizukuManager.hasShizukuPermission()) {
-                            coroutineScope.launch(Dispatchers.IO) {
-                                ShizukuManager.executeCommand("cmd appops set ${ctx.packageName} SYSTEM_ALERT_WINDOW allow")
-                                withContext(Dispatchers.Main) {
-                                    overlayOk = hasOverlayPerm(ctx)
-                                    if (!overlayOk) {
-                                        try {
-                                            ctx.startActivity(Intent(
-                                                Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                                                Uri.parse("package:${ctx.packageName}")
-                                            ))
-                                        } catch (_: Exception) {
-                                            showModernToast("Unable to open overlay settings")
-                                        }
-                                    }
-                                }
-                            }
-                        } else {
-                            try {
-                                ctx.startActivity(Intent(
-                                    Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                                    Uri.parse("package:${ctx.packageName}")
-                                ))
-                            } catch (_: Exception) {
-                                showModernToast("Unable to open overlay settings")
-                            }
-                        }
-                    },
-                    onRestoreDefaults = {
-                        val prevSchedules = PrefsManager.getSchedules(ctx)
-                        val prevShielded = apps.filter { it.isShielded }
-                        prevSchedules.forEach { ScheduleReceiver.cancel(ctx, it.id) }
-                        FloatingSpeedometerService.stop(ctx)
-                        PrefsManager.resetAllSettings(ctx)
-                        ctx.getSharedPreferences("netcordon_theme_prefs", Context.MODE_PRIVATE).edit().clear().apply()
-                        coroutineScope.launch(Dispatchers.IO) {
-                            PersistentLogManager.clear(ctx)
-                            if (ShizukuManager.hasShizukuPermission() && prevShielded.isNotEmpty()) {
-                                val resetRules = prevShielded.map {
-                                    ShizukuManager.BatchAppRule(
-                                        packageName = it.packageName,
-                                        uid = it.uid,
-                                        mode = AppIsolationMode.ALLOWED,
-                                        isForeground = true,
-                                        strictBackground = false
-                                    )
-                                }
-                                ShizukuManager.applyBatchIsolationRules(
-                                    resetRules,
-                                    blockNotifications = false,
-                                    enableChain3 = false
-                                )
-                            }
-                            val reloaded = fetchInstalledApps(ctx)
-                            withContext(Dispatchers.Main) {
-                                logs.clear()
-                                apps = reloaded
-                                bootStart = PrefsManager.isStartOnBoot(ctx)
-                                serviceOn = PrefsManager.isServiceEnabled(ctx)
-                                showPkg = PrefsManager.isShowPkg(ctx)
-                                blockNotifs = PrefsManager.isBlockNotifications(ctx)
-                                screenOffShield = PrefsManager.isScreenOffShield(ctx)
-                                appLockEnabled = PrefsManager.isAppLockEnabled(ctx)
-                                leakAlertsEnabled = PrefsManager.isLeakAlertsEnabled(ctx)
-                                newAppAlertsEnabled = PrefsManager.isNewAppAlertsEnabled(ctx)
-                                if (serviceOn) {
-                                    syncService(reloaded)
-                                } else {
-                                    try {
-                                        ctx.startService(Intent(ctx, AppShieldService::class.java).apply {
-                                            action = AppShieldService.ACTION_STOP
-                                        })
-                                    } catch (_: Exception) {
-                                    }
-                                }
-                                NetCordonTileService.requestTileRefresh(ctx)
-                                onReloadThemePrefs()
-                                showModernToast("All defaults restored")
-                            }
-                        }
-                    },
-                    onProfileRestored = {
-                        coroutineScope.launch(Dispatchers.IO) {
-                            val reloaded = fetchInstalledApps(ctx)
-                            withContext(Dispatchers.Main) {
-                                apps = reloaded
-                                syncService(reloaded)
-                                screenOffShield = PrefsManager.isScreenOffShield(ctx)
-                                blockNotifs = PrefsManager.isBlockNotifications(ctx)
-                                leakAlertsEnabled = PrefsManager.isLeakAlertsEnabled(ctx)
-                                newAppAlertsEnabled = PrefsManager.isNewAppAlertsEnabled(ctx)
-                                bootStart = PrefsManager.isStartOnBoot(ctx)
-                                showPkg = PrefsManager.isShowPkg(ctx)
-                                onReloadThemePrefs()
-                                FloatingSpeedometerService.refresh(ctx)
-                            }
-                        }
-                    },
-                    onShowToast = showModernToast
-                )
-                "themes" -> ThemesGalleryContent(
-                    themeMode = themeSelection.mode,
-                    lightThemeId = themeSelection.lightThemeId,
-                    darkThemeId = themeSelection.darkThemeId,
-                    onSetThemeMode = onSetThemeMode,
-                    onSelectTheme = onSelectTheme,
+            if (isMainTab) {
+                HorizontalPager(
+                    state = pagerState,
+                    key = { mainTabs[it] },
+                    userScrollEnabled = !searching,
                     modifier = Modifier.fillMaxSize()
-                )
+                ) { page ->
+                    when (mainTabs[page]) {
+                        "home" -> HomeContent(
+                            apps            = filtered,
+                            showPkg         = showPkg,
+                            shizukuOk       = shizukuOk,
+                            chain3Enabled   = chain3Enabled,
+                            serviceOn       = serviceOn,
+                            allowBackOverride = (screen == "home" && !searching),
+                            onShizukuRetry  = {
+                                shizukuOk = ShizukuManager.isShizukuAvailable() && ShizukuManager.hasShizukuPermission()
+                                if (shizukuOk) {
+                                    coroutineScope.launch(Dispatchers.IO) {
+                                        val c3 = ShizukuManager.isChain3Enabled()
+                                        withContext(Dispatchers.Main) { chain3Enabled = c3 }
+                                    }
+                                }
+                            },
+                            onGrantShizuku  = { Shizuku.requestPermission(1001) },
+                            onRepairChain3  = repairChain3,
+                            onOpenPolicy    = { app -> selectedAppForPolicy = app },
+                            onBulkApply     = { selectedPkgs, mode ->
+                                if (selectedPkgs.isEmpty()) return@HomeContent
+                                coroutineScope.launch(Dispatchers.IO) {
+                                    val wifiBlocked = (mode == AppIsolationMode.TOTAL_BLACKOUT)
+                                    val dataBlocked = (mode == AppIsolationMode.TOTAL_BLACKOUT)
+                                    val isSmart = (mode == AppIsolationMode.SMART_SHIELD)
+                                    val isBlack = (mode == AppIsolationMode.TOTAL_BLACKOUT)
+                                    val targetApps = apps.filter { selectedPkgs.contains(it.packageName) }
+                                    val batchRules = mutableListOf<ShizukuManager.BatchAppRule>()
+                                    for (a in targetApps) {
+                                        PrefsManager.setAppIsolationMode(ctx, a.packageName, mode)
+                                        if (mode == AppIsolationMode.ALLOWED) {
+                                            PrefsManager.setAppWifiBlocked(ctx, a.packageName, false)
+                                            PrefsManager.setAppDataBlocked(ctx, a.packageName, false)
+                                        } else if (mode == AppIsolationMode.TOTAL_BLACKOUT) {
+                                            PrefsManager.setAppWifiBlocked(ctx, a.packageName, true)
+                                            PrefsManager.setAppDataBlocked(ctx, a.packageName, true)
+                                        }
+                                        batchRules.add(
+                                            ShizukuManager.BatchAppRule(
+                                                packageName = a.packageName,
+                                                uid = a.uid,
+                                                mode = mode,
+                                                isForeground = (mode == AppIsolationMode.ALLOWED),
+                                                strictBackground = a.strictBackground
+                                            )
+                                        )
+                                    }
+                                    withContext(Dispatchers.Main) {
+                                        val nextApps = apps.map { a ->
+                                            if (!selectedPkgs.contains(a.packageName)) a
+                                            else a.copy(
+                                                isSmartShield = isSmart,
+                                                isBlackout = isBlack,
+                                                wifiBlocked = if (mode == AppIsolationMode.SMART_SHIELD) a.wifiBlocked else wifiBlocked,
+                                                dataBlocked = if (mode == AppIsolationMode.SMART_SHIELD) a.dataBlocked else dataBlocked
+                                            )
+                                        }
+                                        apps = nextApps
+                                        syncService(nextApps)
+                                    }
+                                    val ok = if (serviceOn && batchRules.isNotEmpty()) {
+                                        ShizukuManager.applyBatchIsolationRules(
+                                            batchRules,
+                                            blockNotifications = if (mode == AppIsolationMode.ALLOWED) false else blockNotifs,
+                                            enableChain3 = (mode != AppIsolationMode.ALLOWED)
+                                        )
+                                    } else true
+                                    val label = when (mode) {
+                                        AppIsolationMode.ALLOWED -> "Allowed"
+                                        AppIsolationMode.SMART_SHIELD -> "Smart Shield"
+                                        AppIsolationMode.TOTAL_BLACKOUT -> "Total Blackout"
+                                    }
+                                    withContext(Dispatchers.Main) {
+                                        showModernToast("${targetApps.size} app(s) → $label")
+                                        pushLog("${timestamp()}  ${if (ok) "I" else "W"}  Bulk: ${targetApps.size} app(s) -> $label")
+                                    }
+                                }
+                            }
+                        )
+                        "schedules" -> SchedulesScreen(apps = apps)
+                        "analytics" -> AnalyticsScreen(apps = apps)
+                        "settings" -> renderSettings("home")
+                    }
+                }
+            } else {
+                when (screen) {
+                    "logs" -> LogsScreen(logs)
+                    "set_donate" -> com.sachinmandawi.donate.DonateScreen(
+                        config = com.sachinmandawi.donate.DonateConfig(
+                            appName = "NetCordon",
+                            buyMeACoffeeUrl = "https://buymeacoffee.com/smandavi202",
+                            githubRepoUrl = "https://github.com/sachinmandawi/NetCordon",
+                            description = "Free, open-source & ad-free. If NetCordon helps you, your support keeps updates coming.",
+                            otherMethods = listOf(
+                                com.sachinmandawi.donate.DonateMethodPresets.upi("darkcaptain@ybl", com.sachinmandawi.netcordon.R.drawable.ic_upi),
+                                com.sachinmandawi.donate.DonateMethodPresets.binancePay("1138545342", com.sachinmandawi.netcordon.R.drawable.ic_binance)
+                            )
+                        ),
+                        coffeeIconRes = com.sachinmandawi.netcordon.R.drawable.ic_buymeacoffee,
+                        onBack = { screen = "settings" },
+                        onOpenUrl = { url -> try { ctx.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url))) } catch (_: Exception) {} },
+                        onCopyLink = { url ->
+                            try {
+                                val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                                cm?.setPrimaryClip(android.content.ClipData.newPlainText("Link", url))
+                                showModernToast("Link copied: $url")
+                            } catch (_: Exception) { showModernToast("Unable to copy Link") }
+                        },
+                        onCopyMethod = { label, value ->
+                            try {
+                                val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                                cm?.setPrimaryClip(android.content.ClipData.newPlainText(label, value))
+                                showModernToast("$label copied: $value")
+                            } catch (_: Exception) { showModernToast("Unable to copy $label") }
+                        },
+                        onShareApp = {
+                            try {
+                                val sendIntent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                                    type = "text/plain"
+                                    putExtra(android.content.Intent.EXTRA_TEXT, "https://github.com/sachinmandawi/NetCordon")
+                                }
+                                ctx.startActivity(android.content.Intent.createChooser(sendIntent, "Share NetCordon"))
+                            } catch (_: Exception) {}
+                        },
+                        onReportBug = {
+                            try { ctx.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("https://github.com/sachinmandawi/NetCordon/issues"))) } catch (_: Exception) {}
+                        },
+                        palette = com.sachinmandawi.donate.DonatePalette.fromColorScheme(MaterialTheme.colorScheme, isDark = isDarkMode)
+                    )
+                    "set_engine", "set_protection", "set_tools", "set_backup", "set_appearance", "set_about" -> renderSettings(
+                        when (screen) {
+                            "set_engine" -> "engine"
+                            "set_protection" -> "protection"
+                            "set_tools" -> "tools"
+                            "set_backup" -> "backup"
+                            "set_appearance" -> "appearance"
+                            else -> "about"
+                        }
+                    )
+                    "themes" -> ThemesGalleryContent(
+                        themeMode = themeSelection.mode,
+                        lightThemeId = themeSelection.lightThemeId,
+                        darkThemeId = themeSelection.darkThemeId,
+                        onSetThemeMode = onSetThemeMode,
+                        onSelectTheme = onSelectTheme,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
             }
         }
 
         /* ── Bottom Navigation Bar ── */
-        NetCordonBottomBar(selectedTab = if (screen == "themes" || screen == "logs" || screen == "settings" || screen.startsWith("set_")) "settings" else screen, onSelectTab = { newTab ->
-            if (screen != newTab) {
-                screen = newTab
-            }
-        })
+        val bottomBarTab = when {
+            !isMainTab -> "settings"
+            programmaticScrollTarget != null -> screen
+            else -> mainTabs.getOrElse(pagerState.currentPage) { "home" }
+        }
+        NetCordonBottomBar(selectedTab = bottomBarTab, onSelectTab = navigateToTab)
 
         /* ── 3-Tier App Isolation Policy Bottom Sheet ── */
         val curPolicyApp = selectedAppForPolicy
@@ -2524,7 +2635,8 @@ fun HomeContent(
     onGrantShizuku: () -> Unit = {},
     onRepairChain3: () -> Unit = {},
     onOpenPolicy: (AppInfo) -> Unit,
-    onBulkApply: (Set<String>, AppIsolationMode) -> Unit = { _, _ -> }
+    onBulkApply: (Set<String>, AppIsolationMode) -> Unit = { _, _ -> },
+    allowBackOverride: Boolean = true
 ) {
     val ctx = LocalContext.current
     var filterMode by remember { mutableStateOf("all") } // all | blocked | high_data | active
@@ -2539,7 +2651,7 @@ fun HomeContent(
     val blockedCount = apps.count { it.isShielded }
     val highDataCount = apps.count { it.todayBytes >= 50L * 1024L * 1024L }
 
-    BackHandler(enabled = multiSelectMode) {
+    BackHandler(enabled = allowBackOverride && multiSelectMode) {
         multiSelectMode = false
         selectedPackages = emptySet()
     }
@@ -3713,16 +3825,18 @@ fun NetBtn(blocked: Boolean, onClick: () -> Unit, isWifi: Boolean) {
 /* ─── Lock Screen (Biometric & PIN Shield) ─── */
 @Composable
 fun LockScreen(onUnlockTap: () -> Unit) {
-    val infiniteTransition = rememberInfiniteTransition(label = "pulse")
-    val scale by infiniteTransition.animateFloat(
-        initialValue = 0.94f,
-        targetValue = 1.06f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(1400, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "shieldScale"
-    )
+    val pulseSec = remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(Unit) {
+        var startNanos = -1L
+        while (true) {
+            withFrameNanos { frameNanos ->
+                if (startNanos < 0L) startNanos = frameNanos
+                pulseSec.floatValue = (frameNanos - startNanos) / 1_000_000_000f
+            }
+        }
+    }
+    val wave = (kotlin.math.sin(pulseSec.floatValue * (2.0 * kotlin.math.PI / 2.8)).toFloat() + 1f) * 0.5f
+    val scale = 0.94f + wave * 0.12f
 
     Column(
         modifier = Modifier
@@ -5768,8 +5882,7 @@ fun SettingsScreen(
     onDynamicColorChange: (Boolean) -> Unit = {},
     activeThemeName: String = "NetCordon",
     onOpenThemesGallery: () -> Unit = {},
-    onOpenSchedules: () -> Unit = {},
-    onOpenLogs: () -> Unit = {},
+    onOpenLogs: (String) -> Unit = {},
     logs: List<String> = emptyList(),
     logsCount: Int = 0,
     onClearLogs: () -> Unit = {},
@@ -5785,6 +5898,8 @@ fun SettingsScreen(
     onRepairChain3: () -> Unit = {},
     newAppAlertsEnabled: Boolean = false,
     onNewAppAlertsChange: (Boolean) -> Unit = {},
+    updateNotifsEnabled: Boolean = true,
+    onUpdateNotifsChange: (Boolean) -> Unit = {},
     shizukuOk: Boolean,
     usageOk: Boolean,
     notifOk: Boolean,
@@ -6136,7 +6251,7 @@ fun SettingsScreen(
                                     .background(ncIconTintBg(Green, tc.isDark))
                                     .clickable {
                                         showLogsDialog = false
-                                        onOpenLogs()
+                                        onOpenLogs("settings")
                                     }
                                     .padding(horizontal = 7.dp, vertical = 3.dp)
                             ) {
@@ -6729,7 +6844,7 @@ fun SettingsScreen(
                 }
             }
 
-            // 2. Firewall Protection, Tools & Schedules
+            // 2. Firewall Protection & Tools
             item {
                 NCGroupCard {
                     NCActionRow(
@@ -6748,15 +6863,6 @@ fun SettingsScreen(
                         title = "Tools & Security",
                         showChevron = true,
                         onClick = { onOpenCategory("set_tools") }
-                    )
-                    NCGroupDivider()
-                    NCActionRow(
-                        icon = Icons.Default.Schedule,
-                        iconBg = ncIconTintBg(p.amber, tc.isDark),
-                        iconTint = p.amber,
-                        title = "Schedules",
-                        showChevron = true,
-                        onClick = onOpenSchedules
                     )
                 }
             }
@@ -6928,6 +7034,16 @@ fun SettingsScreen(
                             }
                         },
                         onClick = runUpdateCheck
+                    )
+                    NCGroupDivider()
+                    NCSwitchRow(
+                        icon = Icons.Default.NotificationsActive,
+                        iconBg = ncIconTintBg(Blue, tc.isDark),
+                        iconTint = Blue,
+                        title = "Update Notifications",
+                        subtitle = "Auto-check every 12h",
+                        checked = updateNotifsEnabled,
+                        onCheckedChange = onUpdateNotifsChange
                     )
                     NCGroupDivider()
                     NCActionRow(
@@ -7305,7 +7421,7 @@ fun SettingsScreen(
                         title = "Firewall Logs",
                         subtitle = if (logsCount == 1) "1 entry · Filter & clear" else "$logsCount entries · Filter & clear",
                         showChevron = true,
-                        onClick = onOpenLogs
+                        onClick = { onOpenLogs("set_tools") }
                     )
                 }
             }
@@ -7698,6 +7814,16 @@ fun SettingsScreen(
                             }
                         },
                         onClick = runUpdateCheck
+                    )
+                    NCGroupDivider()
+                    NCSwitchRow(
+                        icon = Icons.Default.NotificationsActive,
+                        iconBg = ncIconTintBg(Blue, tc.isDark),
+                        iconTint = Blue,
+                        title = "Update Notifications",
+                        subtitle = "Auto-check every 12h",
+                        checked = updateNotifsEnabled,
+                        onCheckedChange = onUpdateNotifsChange
                     )
                     NCGroupDivider()
                     NCActionRow(

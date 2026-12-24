@@ -47,6 +47,14 @@ class BootReceiver : BroadcastReceiver() {
             } catch (e: Exception) {
                 Log.e("BootReceiver", "Failed to restore schedules on boot", e)
             }
+
+            // Restore 12-hour update check alarm
+            try {
+                UpdateNotifier.syncSchedule(context)
+                Log.d("BootReceiver", "Update check schedule restored after boot")
+            } catch (e: Exception) {
+                Log.e("BootReceiver", "Failed to restore update check schedule on boot", e)
+            }
         }
     }
 }

@@ -113,6 +113,12 @@
             android:enabled="true"
             android:exported="false" />
 
+        <!-- Background App Update Check & Download Receiver -->
+        <receiver
+            android:name=".UpdateNotificationReceiver"
+            android:enabled="true"
+            android:exported="false" />
+
     </application>
 
 </manifest>

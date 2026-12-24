@@ -2,7 +2,7 @@ name: Android Build & Test
 
 on:
   push:
-    branches: [ main, "fix/**", "ci/**" ]
+    branches: [ main, "fix/**", "feat/**", "ci/**" ]
     paths-ignore:
       - "screenshots/**"
       - "*.md"
