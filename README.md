@@ -63,7 +63,11 @@
 
 ---
 
-### 🆕 What's New in v1.6.0
+### 🆕 What's New in v1.6.1
+
+* **Instant Launch:** Removed the 3.25s `AnimatedSplashScreen` so NetCordon opens immediately (showing the Frosted Bottom Sheet biometric lock right away when App Lock is enabled).
+
+#### Recent Release (`v1.6.0`)
 
 * **CleanBar UI & Dialog Sync:** Ultra-compact dialogs & popups (`240dp`/`248dp`/`268dp`, `18dp` radius, `32dp` buttons) and download spinner fix when system animations are off (`0x`).
 * **Minimal Settings Redesign:** Single-column grouped cards, **Permissions `x/6`** toggle subpage, unified **Themes** screen (Pure AMOLED toggle inside dark mode), **Diagnostic Logs** moved into **Tools & Security**, **Schedules** removed from Settings (kept as main tab), **Restore All Defaults**, **More apps** (`CleanBar` & `Notispool`), and version pill on **Check for Updates**.
@@ -76,7 +80,7 @@
 
 ### ⬇️ Download
 
-Grab the latest signed, ad-free release APK (`NetCordon-v1.6.0.apk`, ~2.28 MB) from [GitHub Releases](https://github.com/sachinmandawi/NetCordon/releases/latest).
+Grab the latest signed, ad-free release APK (`NetCordon-v1.6.1.apk`, ~2.28 MB) from [GitHub Releases](https://github.com/sachinmandawi/NetCordon/releases/latest).
 
 ---
 
