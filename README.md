@@ -58,12 +58,15 @@
 
 ---
 
-### 🆕 What's New in v1.6.2
+### 🆕 What's New in v1.6.3
 
-* **Security & Update Hardening:** HTTPS-only redirect validation, atomic `.part` downloads, ZIP/size APK integrity checks, canonical install path guard, `goAsync()` timeout/race guards, and strict package-name validation in `ShizukuManager` & profile JSON imports.
-* **App Lock & Reliability Fixes:** Double-tap/lifecycle guards in `BiometricLockManager`, fixed auto-prompt firing inside `onStop()`, `AppShieldService` poll resilience & null guards, `repeatOnLifecycle(RESUMED)` on `SeasonalOverlay` & `TraceFingerprintBadge`, clean Settings reset sync, bulk Allow clearing quota blocks, and `Analytics` refresh cancellation.
+* **Direct First-Launch Permissions (No Guide / Setup Page):** Removed `OnboardingWalkthroughScreen` and blocking `CompactSetupScreen` so NetCordon opens straight into the main app. Triggers sequential native popups (`Notifications` → `Shizuku` if running → `Battery Optimization`) while preserving `AppShieldService` auto-start.
+* **Inline Usage Access Banner:** Added a clean inline banner on Home with an `Open` button (since Android requires Settings for `Usage Access`).
+* **Compact Shizuku Retry Card:** Replaced the 3-step install checklist and `Get Shizuku` button with a minimal live status card (`Shizuku permission needed` / `Shizuku not running`). Tapping **Retry** refreshes live status and triggers the Shizuku permission popup directly when the service is running.
+* **Settings Cleanup:** Removed `Test Shizuku Connection` and `Keep-Alive Guide` from Settings (`Engine`).
 
-#### Recent Releases (`v1.6.0 – v1.6.1`)
+#### Recent Releases (`v1.6.0 – v1.6.2`)
+* **v1.6.2:** Security & update hardening (HTTPS redirect checks, atomic `.part` downloads, ZIP/size APK checks, `goAsync()` & lifecycle guards, strict package validation) and App Lock / `AppShieldService` reliability fixes.
 * **v1.6.1:** Removed `AnimatedSplashScreen` for instant launch.
 
 * **CleanBar UI & Dialog Sync:** Ultra-compact dialogs & popups (`240dp`/`248dp`/`268dp`, `18dp` radius, `32dp` buttons) and download spinner fix when system animations are off (`0x`).
@@ -77,7 +80,7 @@
 
 ### ⬇️ Download
 
-Grab the latest signed, ad-free release APK (`NetCordon-v1.6.2.apk`, ~2.28 MB) from [GitHub Releases](https://github.com/sachinmandawi/NetCordon/releases/latest).
+Grab the latest signed, ad-free release APK (`NetCordon-v1.6.3.apk`, ~2.27 MB) from [GitHub Releases](https://github.com/sachinmandawi/NetCordon/releases/latest).
 
 ---
 
