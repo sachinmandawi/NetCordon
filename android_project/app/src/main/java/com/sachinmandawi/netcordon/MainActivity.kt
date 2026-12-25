@@ -624,20 +624,6 @@ internal fun filterAndSortApps(
     }
 }
 
-fun isShizukuPackageInstalled(ctx: Context): Boolean {
-    return try {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            ctx.packageManager.getPackageInfo("moe.shizuku.privileged.api", PackageManager.PackageInfoFlags.of(0))
-        } else {
-            @Suppress("DEPRECATION")
-            ctx.packageManager.getPackageInfo("moe.shizuku.privileged.api", 0)
-        }
-        true
-    } catch (_: Exception) {
-        false
-    }
-}
-
 /* ═══════════════════════════════════════════════════
    ROOT COMPOSABLE
 ═══════════════════════════════════════════════════ */
@@ -661,7 +647,8 @@ fun NetCordonApp(
     val coroutineScope = rememberCoroutineScope()
 
     /* ── Permission live state ── */
-    var shizukuOk     by remember { mutableStateOf(ShizukuManager.isShizukuAvailable() && ShizukuManager.hasShizukuPermission()) }
+    var shizukuRunning by remember { mutableStateOf(try { ShizukuManager.isShizukuAvailable() } catch (_: Exception) { false }) }
+    var shizukuOk      by remember { mutableStateOf(shizukuRunning && try { ShizukuManager.hasShizukuPermission() } catch (_: Exception) { false }) }
     var chain3Enabled by remember { mutableStateOf<Boolean?>(null) }
     var usageOk       by remember { mutableStateOf(hasUsageAccess(ctx)) }
     var notifOk       by remember { mutableStateOf(hasNotificationPerm(ctx)) }
@@ -831,7 +818,8 @@ fun NetCordonApp(
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
-                shizukuOk = ShizukuManager.isShizukuAvailable() && ShizukuManager.hasShizukuPermission()
+                shizukuRunning = try { ShizukuManager.isShizukuAvailable() } catch (_: Exception) { false }
+                shizukuOk = shizukuRunning && try { ShizukuManager.hasShizukuPermission() } catch (_: Exception) { false }
                 usageOk = hasUsageAccess(ctx)
                 notifOk = hasNotificationPerm(ctx)
                 batteryOk = hasBatteryOptimizationIgnored(ctx)
@@ -1103,6 +1091,7 @@ fun NetCordonApp(
 
     DisposableEffect(act) {
         act?.onShizukuPermissionResult = { granted ->
+            shizukuRunning = try { ShizukuManager.isShizukuAvailable() } catch (_: Exception) { granted }
             shizukuOk = granted
             if (granted) {
                 coroutineScope.launch(Dispatchers.IO) {
@@ -1576,20 +1565,36 @@ fun NetCordonApp(
                             apps            = filtered,
                             showPkg         = showPkg,
                             shizukuOk       = shizukuOk,
+                            shizukuRunning  = shizukuRunning,
                             usageOk         = usageOk,
                             chain3Enabled   = chain3Enabled,
                             serviceOn       = serviceOn,
                             allowBackOverride = (screen == "home" && !searching),
                             onShizukuRetry  = {
-                                shizukuOk = ShizukuManager.isShizukuAvailable() && ShizukuManager.hasShizukuPermission()
-                                if (shizukuOk) {
-                                    coroutineScope.launch(Dispatchers.IO) {
-                                        val c3 = ShizukuManager.isChain3Enabled()
-                                        withContext(Dispatchers.Main) { chain3Enabled = c3 }
+                                val available = try { ShizukuManager.isShizukuAvailable() } catch (_: Exception) { false }
+                                val granted = if (available) {
+                                    try { ShizukuManager.hasShizukuPermission() } catch (_: Exception) { false }
+                                } else false
+                                shizukuRunning = available
+                                shizukuOk = available && granted
+                                when {
+                                    shizukuOk -> {
+                                        showModernToast("Shizuku connected")
+                                        coroutineScope.launch(Dispatchers.IO) {
+                                            val c3 = ShizukuManager.isChain3Enabled()
+                                            withContext(Dispatchers.Main) { chain3Enabled = c3 }
+                                        }
                                     }
+                                    available -> {
+                                        try {
+                                            ShizukuManager.requestShizukuPermission(1001)
+                                        } catch (_: Exception) {
+                                            showModernToast("Unable to open Shizuku permission")
+                                        }
+                                    }
+                                    else -> showModernToast("Shizuku service not running")
                                 }
                             },
-                            onGrantShizuku  = { ShizukuManager.requestShizukuPermission(1001) },
                             onGrantUsage    = {
                                 try {
                                     usageLauncher.launch(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
@@ -1931,88 +1936,53 @@ fun SubToolbar(title: String, onBack: () -> Unit, trailing: (@Composable () -> U
     }
 }
 
-/* ─── 3-Step Live Shizuku Setup Card ─── */
+/* ─── Compact Shizuku Status Card (Retry Only) ─── */
 @Composable
 fun ShizukuSetupCard(
-    shizukuOk: Boolean,
-    onGrantShizuku: () -> Unit,
+    shizukuRunning: Boolean,
     onRetry: () -> Unit
 ) {
-    val ctx = LocalContext.current
-    val installed = remember(shizukuOk) { isShizukuPackageInstalled(ctx) }
-    val running = remember(shizukuOk) { ShizukuManager.isShizukuAvailable() }
+    val accent = if (shizukuRunning) Yellow else Red
+    val title = if (shizukuRunning) "Shizuku permission needed" else "Shizuku not running"
+    val subtitle = if (shizukuRunning) "Tap Retry to allow access" else "Start Shizuku, then tap Retry"
 
     Surface(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp),
-        shape = RoundedCornerShape(14.dp),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp),
+        shape = RoundedCornerShape(13.dp),
         color = Surf,
-        border = BorderStroke(1.2.dp, Red.copy(alpha = 0.4f))
+        border = BorderStroke(1.2.dp, accent.copy(alpha = 0.42f))
     ) {
-        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 11.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(32.dp)
+                    .clip(RoundedCornerShape(9.dp))
+                    .background(accent.copy(alpha = 0.12f)),
+                contentAlignment = Alignment.Center
             ) {
-                Icon(Icons.Default.Bolt, null, tint = Red, modifier = Modifier.size(18.dp))
-                Text("Shizuku Setup", color = OnBg, fontSize = 14.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                TextButton(onClick = onRetry, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)) {
-                    Text("RETRY", color = Red, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                }
+                Icon(Icons.Default.Bolt, null, tint = accent, modifier = Modifier.size(17.dp))
             }
 
-            listOf(
-                Triple("1. Install Shizuku", installed, if (installed) "Installed" else "Tap Get Shizuku"),
-                Triple("2. Start Service", running, if (running) "Running" else "Wireless Debugging / ADB"),
-                Triple("3. Authorize NetCordon", shizukuOk, if (shizukuOk) "Granted" else "Grant permission")
-            ).forEach { (title, done, hint) ->
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Icon(
-                        imageVector = if (done) Icons.Default.CheckCircle else Icons.Default.RadioButtonUnchecked,
-                        contentDescription = null,
-                        tint = if (done) Green else Dim,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Text(title, color = OnBg, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-                    Text(hint, color = if (done) Green else Dim, fontSize = 11.sp)
-                }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(title, color = OnBg, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(subtitle, color = Dim, fontSize = 10.5.sp, lineHeight = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
 
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                Button(
-                    onClick = {
-                        when {
-                            !installed -> {
-                                try {
-                                    ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://shizuku.rikka.app/download/")))
-                                } catch (_: Exception) {
-                                }
-                            }
-                            !running -> {
-                                try {
-                                    val launch = ctx.packageManager.getLaunchIntentForPackage("moe.shizuku.privileged.api")
-                                    if (launch != null) ctx.startActivity(launch)
-                                } catch (_: Exception) {
-                                }
-                            }
-                            else -> onGrantShizuku()
-                        }
-                    },
-                    shape = RoundedCornerShape(10.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = if (running) Green else Red),
-                    modifier = Modifier.weight(1f).height(38.dp),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
-                ) {
-                    Text(
-                        text = when {
-                            !installed -> "Get Shizuku"
-                            !running -> "Open Shizuku"
-                            else -> "Authorize"
-                        },
-                        color = if (running) OnGreen else Color.White,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
+            Button(
+                onClick = onRetry,
+                shape = RoundedCornerShape(8.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = accent,
+                    contentColor = if (shizukuRunning) ncReadableOn(Yellow) else Color.White
+                ),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                modifier = Modifier.height(30.dp)
+            ) {
+                Text("Retry", fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
             }
         }
     }
@@ -2025,11 +1995,11 @@ fun HomeContent(
     apps: List<AppInfo>,
     showPkg: Boolean,
     shizukuOk: Boolean,
+    shizukuRunning: Boolean = false,
     usageOk: Boolean = true,
     chain3Enabled: Boolean? = null,
     serviceOn: Boolean,
     onShizukuRetry: () -> Unit,
-    onGrantShizuku: () -> Unit = {},
     onGrantUsage: () -> Unit = {},
     onRepairChain3: () -> Unit = {},
     onOpenPolicy: (AppInfo) -> Unit,
@@ -2059,11 +2029,10 @@ fun HomeContent(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(bottom = if (multiSelectMode) 82.dp else 12.dp)
         ) {
-            // 3-step live Shizuku setup card / status banners
-            if (!shizukuOk) item {
+            // Compact Shizuku status card / status banners
+            if (!shizukuOk) item(key = "shizuku_status_card") {
                 ShizukuSetupCard(
-                    shizukuOk = shizukuOk,
-                    onGrantShizuku = onGrantShizuku,
+                    shizukuRunning = shizukuRunning,
                     onRetry = onShizukuRetry
                 )
             } else if (!serviceOn) item {
