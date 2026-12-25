@@ -10,8 +10,6 @@ import java.util.Locale
 
 object PrefsManager {
     private const val PREFS_NAME = "smart_net_shield_prefs"
-
-    private const val KEY_SETUP_COMPLETED       = "setup_completed"
     private const val KEY_WIFI_BLOCKED_PACKAGES = "wifi_blocked_packages"
     private const val KEY_DATA_BLOCKED_PACKAGES = "data_blocked_packages"
     private const val KEY_PACKAGE_UIDS          = "package_uids"
@@ -26,7 +24,7 @@ object PrefsManager {
     private const val KEY_LOCK_ON_SCREEN_OFF    = "lock_on_screen_off"
     private const val KEY_BLACKOUT_PACKAGES     = "blackout_packages"
     private const val KEY_BATTERY_IGNORED       = "battery_optimization_ignored"
-    private const val KEY_ONBOARDING_COMPLETED  = "onboarding_completed"
+    private const val KEY_DIRECT_PERMS_PROMPTED = "direct_perms_prompted"
     private const val KEY_SCHEDULES             = "firewall_schedules"
     private const val KEY_LEAK_ALERTS_ENABLED   = "leak_alerts_enabled"
     private const val KEY_LEAK_ALERT_THRESHOLD  = "leak_alert_threshold"
@@ -60,33 +58,22 @@ object PrefsManager {
         return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
     }
 
-    /* ── Onboarding Walkthrough Gate ── */
-    fun isOnboardingCompleted(context: Context): Boolean {
-        return getPrefs(context).getBoolean(KEY_ONBOARDING_COMPLETED, false)
+    /* ── Direct First-Launch Permission Prompt Gate ── */
+    fun isDirectPermsPrompted(context: Context): Boolean {
+        return getPrefs(context).getBoolean(KEY_DIRECT_PERMS_PROMPTED, false)
     }
 
-    fun setOnboardingCompleted(context: Context, completed: Boolean) {
-        getPrefs(context).edit().putBoolean(KEY_ONBOARDING_COMPLETED, completed).apply()
+    fun setDirectPermsPrompted(context: Context, prompted: Boolean) {
+        getPrefs(context).edit().putBoolean(KEY_DIRECT_PERMS_PROMPTED, prompted).apply()
     }
 
-    /* ── Setup Completed Gate ── */
-    fun isSetupCompleted(context: Context): Boolean {
-        return getPrefs(context).getBoolean(KEY_SETUP_COMPLETED, false)
-    }
-
-    fun setSetupCompleted(context: Context, completed: Boolean) {
-        getPrefs(context).edit().putBoolean(KEY_SETUP_COMPLETED, completed).apply()
-    }
-
-    /** Resets all app settings, rules, schedules, quotas & snapshots to defaults while keeping onboarding/setup gates. */
+    /** Resets all app settings, rules, schedules, quotas & snapshots to defaults while keeping first-launch prompt gate. */
     fun resetAllSettings(context: Context) {
         val prefs = getPrefs(context)
-        val onboardingDone = prefs.getBoolean(KEY_ONBOARDING_COMPLETED, true)
-        val setupDone = prefs.getBoolean(KEY_SETUP_COMPLETED, true)
+        val permsPrompted = prefs.getBoolean(KEY_DIRECT_PERMS_PROMPTED, true)
         prefs.edit()
             .clear()
-            .putBoolean(KEY_ONBOARDING_COMPLETED, onboardingDone)
-            .putBoolean(KEY_SETUP_COMPLETED, setupDone)
+            .putBoolean(KEY_DIRECT_PERMS_PROMPTED, permsPrompted)
             .apply()
         runCatching { java.io.File(context.filesDir, AUTO_BACKUP_FILE).delete() }
     }

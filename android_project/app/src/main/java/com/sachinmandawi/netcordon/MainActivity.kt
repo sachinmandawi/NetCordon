@@ -827,15 +827,6 @@ fun NetCordonApp(
         )
     }
 
-    DisposableEffect(act) {
-        act?.onShizukuPermissionResult = { granted ->
-            shizukuOk = granted
-        }
-        onDispose {
-            act?.onShizukuPermissionResult = null
-        }
-    }
-
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
@@ -861,9 +852,9 @@ fun NetCordonApp(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    val allRequired = shizukuOk && usageOk && notifOk
-    var setupDone by remember { mutableStateOf(PrefsManager.isSetupCompleted(ctx) && allRequired) }
-    var showWalkthrough by remember { mutableStateOf(!PrefsManager.isOnboardingCompleted(ctx)) }
+    var directPermStep by androidx.compose.runtime.saveable.rememberSaveable {
+        mutableStateOf(if (PrefsManager.isDirectPermsPrompted(ctx)) "done" else "pending")
+    }
 
     /* ── Launchers ── */
     val usageLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
@@ -871,15 +862,18 @@ fun NetCordonApp(
     }
     val notifLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
         notifOk = it
+        if (directPermStep == "notif") directPermStep = "shizuku"
     }
     val batteryLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
-        PrefsManager.setBatteryIgnored(ctx, true)
-        batteryOk = true
-        if (shizukuOk) {
+        val ignored = hasBatteryOptimizationIgnored(ctx)
+        PrefsManager.setBatteryIgnored(ctx, ignored)
+        batteryOk = ignored
+        if (shizukuOk && ignored) {
             coroutineScope.launch(Dispatchers.IO) {
                 ShizukuManager.executeCommand("cmd appops set ${ctx.packageName} RUN_IN_BACKGROUND allow; cmd appops set ${ctx.packageName} RUN_ANY_IN_BACKGROUND allow; cmd deviceidle whitelist +${ctx.packageName}")
             }
         }
+        if (directPermStep == "battery") directPermStep = "done"
     }
 
     val triggerBatteryGrant: () -> Unit = {
@@ -888,8 +882,6 @@ fun NetCordonApp(
                 ShizukuManager.executeCommand("cmd appops set ${ctx.packageName} RUN_IN_BACKGROUND allow; cmd appops set ${ctx.packageName} RUN_ANY_IN_BACKGROUND allow; cmd deviceidle whitelist +${ctx.packageName}")
             }
         }
-        PrefsManager.setBatteryIgnored(ctx, true)
-        batteryOk = true
         try {
             val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
                 data = Uri.parse("package:${ctx.packageName}")
@@ -900,10 +892,14 @@ fun NetCordonApp(
                 val intent = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
                 batteryLauncher.launch(intent)
             } catch (e2: Exception) {
-                val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
-                    data = Uri.parse("package:${ctx.packageName}")
+                try {
+                    val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                        data = Uri.parse("package:${ctx.packageName}")
+                    }
+                    batteryLauncher.launch(intent)
+                } catch (_: Exception) {
+                    if (directPermStep == "battery") directPermStep = "done"
                 }
-                batteryLauncher.launch(intent)
             }
         }
     }
@@ -1083,59 +1079,98 @@ fun NetCordonApp(
     }
 
     /* ════════════════════════════════
-       ONBOARDING / WALKTHROUGH SCREEN
-       (FIRST LAUNCH USER GUIDE)
+       DIRECT FIRST-LAUNCH PERMISSION POPUPS
+       & AUTO SERVICE START (NO GUIDE / SETUP PAGE)
     ════════════════════════════════ */
-    if (showWalkthrough) {
-        OnboardingWalkthroughScreen(
-            onComplete = {
-                PrefsManager.setOnboardingCompleted(ctx, true)
-                showWalkthrough = false
+    val latestApps by rememberUpdatedState(apps)
+    val latestServiceOn by rememberUpdatedState(serviceOn)
+    var serviceAutoStarted by remember { mutableStateOf(false) }
+
+    val startShieldServiceIfReady: (List<AppInfo>) -> Unit = { appList ->
+        val shielded = appList.filter { it.isShielded }
+        val intent = Intent(ctx, AppShieldService::class.java).apply {
+            action = AppShieldService.ACTION_START
+            putStringArrayListExtra(AppShieldService.EXTRA_PACKAGES, ArrayList(shielded.map { it.packageName }))
+            putIntegerArrayListExtra(AppShieldService.EXTRA_UIDS, ArrayList(shielded.map { it.uid }))
+        }
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) ctx.startForegroundService(intent)
+            else ctx.startService(intent)
+        } catch (e: Exception) {
+            e.printStackTrace()
+        }
+    }
+
+    DisposableEffect(act) {
+        act?.onShizukuPermissionResult = { granted ->
+            shizukuOk = granted
+            if (granted) {
+                coroutineScope.launch(Dispatchers.IO) {
+                    val c3 = ShizukuManager.isChain3Enabled()
+                    withContext(Dispatchers.Main) { chain3Enabled = c3 }
+                }
+                if (latestServiceOn && !serviceAutoStarted) {
+                    serviceAutoStarted = true
+                    startShieldServiceIfReady(latestApps)
+                }
             }
-        )
-        return
+            if (directPermStep == "shizuku") directPermStep = "battery"
+        }
+        onDispose {
+            act?.onShizukuPermissionResult = null
+        }
+    }
+
+    LaunchedEffect(apps.isNotEmpty(), serviceOn, shizukuOk) {
+        if (!serviceAutoStarted && serviceOn && shizukuOk && apps.isNotEmpty()) {
+            serviceAutoStarted = true
+            startShieldServiceIfReady(apps)
+        }
+    }
+
+    LaunchedEffect(directPermStep) {
+        when (directPermStep) {
+            "pending" -> {
+                PrefsManager.setDirectPermsPrompted(ctx, true)
+                kotlinx.coroutines.delay(250)
+                directPermStep = "notif"
+            }
+            "notif" -> {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !hasNotificationPerm(ctx)) {
+                    try {
+                        notifLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+                    } catch (_: Exception) {
+                        directPermStep = "shizuku"
+                    }
+                } else {
+                    directPermStep = "shizuku"
+                }
+            }
+            "shizuku" -> {
+                val available = try { ShizukuManager.isShizukuAvailable() } catch (_: Exception) { false }
+                val granted = try { ShizukuManager.hasShizukuPermission() } catch (_: Exception) { false }
+                if (available && !granted) {
+                    try {
+                        ShizukuManager.requestShizukuPermission(1001)
+                    } catch (_: Exception) {
+                        directPermStep = "battery"
+                    }
+                } else {
+                    directPermStep = "battery"
+                }
+            }
+            "battery" -> {
+                if (!hasBatteryOptimizationIgnored(ctx)) {
+                    triggerBatteryGrant()
+                } else {
+                    directPermStep = "done"
+                }
+            }
+        }
     }
 
     /* ════════════════════════════════
-       SETUP / PERMISSION SCREEN
-       (NO-SCROLL, ZERO CLUTTER)
-    ════════════════════════════════ */
-    if (!setupDone) {
-        CompactSetupScreen(
-            shizukuOk = shizukuOk, usageOk = usageOk, notifOk = notifOk, batteryOk = batteryOk,
-            onGrantShizuku = {
-                ShizukuManager.requestShizukuPermission(1001)
-                shizukuOk = ShizukuManager.hasShizukuPermission()
-            },
-            onGrantUsage   = { usageLauncher.launch(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)) },
-            onGrantNotif   = {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU)
-                    notifLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
-                else notifOk = true
-            },
-            onGrantBattery = triggerBatteryGrant,
-            onContinue = {
-                PrefsManager.setSetupCompleted(ctx, true)
-                setupDone = true
-                val shielded = apps.filter { it.isShielded }
-                val intent = Intent(ctx, AppShieldService::class.java).apply {
-                    action = AppShieldService.ACTION_START
-                    putStringArrayListExtra(AppShieldService.EXTRA_PACKAGES, ArrayList(shielded.map { it.packageName }))
-                    putIntegerArrayListExtra(AppShieldService.EXTRA_UIDS, ArrayList(shielded.map { it.uid }))
-                }
-                try {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) ctx.startForegroundService(intent)
-                    else ctx.startService(intent)
-                } catch (e: Exception) {
-                    e.printStackTrace()
-                }
-            }
-        )
-        return
-    }
-
-    /* ════════════════════════════════
-       MAIN APP (AFTER SETUP)
+       MAIN APP (DIRECT LAUNCH)
     ════════════════════════════════ */
     /* ── App list (User-installed apps only) ── */
     val filtered = apps.filter {
@@ -1541,6 +1576,7 @@ fun NetCordonApp(
                             apps            = filtered,
                             showPkg         = showPkg,
                             shizukuOk       = shizukuOk,
+                            usageOk         = usageOk,
                             chain3Enabled   = chain3Enabled,
                             serviceOn       = serviceOn,
                             allowBackOverride = (screen == "home" && !searching),
@@ -1554,6 +1590,13 @@ fun NetCordonApp(
                                 }
                             },
                             onGrantShizuku  = { ShizukuManager.requestShizukuPermission(1001) },
+                            onGrantUsage    = {
+                                try {
+                                    usageLauncher.launch(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
+                                } catch (_: Exception) {
+                                    showModernToast("Unable to open Usage Access settings")
+                                }
+                            },
                             onRepairChain3  = repairChain3,
                             onOpenPolicy    = { app -> selectedAppForPolicy = app },
                             onBulkApply     = { selectedPkgs, mode ->
@@ -1888,539 +1931,6 @@ fun SubToolbar(title: String, onBack: () -> Unit, trailing: (@Composable () -> U
     }
 }
 
-/* ═══════════════════════════════════════════════════
-   ONBOARDING / APP WALKTHROUGH (FIRST LAUNCH GUIDE)
-═══════════════════════════════════════════════════ */
-
-data class WalkthroughSlide(
-    val badge: String,
-    val badgeColor: Color,
-    val title: String,
-    val subtitle: String,
-    val iconVector: androidx.compose.ui.graphics.vector.ImageVector? = null,
-    val useAppLogo: Boolean = false,
-    val bullets: List<Pair<String, Color>>
-)
-
-@Composable
-fun OnboardingWalkthroughScreen(
-    onComplete: () -> Unit
-) {
-    val greenColor = Green
-    val yellowColor = Yellow
-    val redColor = Red
-    val blueColor = Blue
-    val slides = remember(greenColor, yellowColor, redColor, blueColor) {
-        listOf(
-            WalkthroughSlide(
-                badge = "ROOTLESS • FREE",
-                badgeColor = greenColor,
-                title = "No-VPN Firewall",
-                subtitle = "Direct Shizuku control. Zero battery drain.",
-                useAppLogo = true,
-                bullets = listOf(
-                    Pair("⚡ Works alongside your real VPN", greenColor),
-                    Pair("🛡️ Open-source · Zero ads", blueColor)
-                )
-            ),
-            WalkthroughSlide(
-                badge = "3 MODES",
-                badgeColor = yellowColor,
-                title = "Tap to Control",
-                subtitle = "Choose a rule for any app:",
-                iconVector = Icons.Default.Shield,
-                bullets = listOf(
-                    Pair("🟢 Allowed · Full access", greenColor),
-                    Pair("🟡 Smart Shield · Background cut", yellowColor),
-                    Pair("🔴 Blackout · Offline", redColor)
-                )
-            ),
-            WalkthroughSlide(
-                badge = "TIMERS",
-                badgeColor = blueColor,
-                title = "Auto Schedules",
-                subtitle = "Set focus & sleep rules:",
-                iconVector = Icons.Default.Schedule,
-                bullets = listOf(
-                    Pair("🌙 Bedtime auto-blackout", yellowColor),
-                    Pair("📚 Work focus timers", blueColor)
-                )
-            ),
-            WalkthroughSlide(
-                badge = "PRIVACY",
-                badgeColor = blueColor,
-                title = "Radar & Lock",
-                subtitle = "Spot leaks & protect settings:",
-                iconVector = Icons.Default.Security,
-                bullets = listOf(
-                    Pair("🚨 Background activity alerts", redColor),
-                    Pair("🔐 Biometric & PIN lock", greenColor)
-                )
-            )
-        )
-    }
-
-    var currentIndex by remember { mutableIntStateOf(0) }
-    val slide = slides[currentIndex]
-
-    BackHandler(enabled = currentIndex > 0) {
-        currentIndex--
-    }
-
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(BG)
-            .statusBarsPadding()
-            .navigationBarsPadding()
-            .padding(horizontal = 20.dp, vertical = 20.dp),
-        verticalArrangement = Arrangement.SpaceBetween
-    ) {
-        // ── Top Bar: Step & Skip ──
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Surface(
-                shape = RoundedCornerShape(8.dp),
-                color = Surf,
-                border = BorderStroke(1.dp, CardBorder)
-            ) {
-                Text(
-                    text = "Guide ${currentIndex + 1} of ${slides.size}",
-                    color = Dim,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Medium,
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                )
-            }
-
-            if (currentIndex < slides.size - 1) {
-                TextButton(
-                    onClick = onComplete,
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
-                ) {
-                    Text("Skip Guide", color = Dim.copy(alpha = 0.8f), fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                }
-            } else {
-                Spacer(modifier = Modifier.size(1.dp))
-            }
-        }
-
-        // ── Middle: Slide Card ──
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f)
-                .padding(vertical = 12.dp),
-            verticalArrangement = Arrangement.Center,
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            // Hero Icon
-            Box(
-                modifier = Modifier
-                    .size(76.dp)
-                    .clip(RoundedCornerShape(22.dp))
-                    .background(slide.badgeColor.copy(alpha = 0.12f)),
-                contentAlignment = Alignment.Center
-            ) {
-                if (slide.useAppLogo) {
-                    Image(
-                        painter = painterResource(R.drawable.ic_app_logo),
-                        contentDescription = "NetCordon Logo",
-                        modifier = Modifier.size(52.dp)
-                    )
-                } else if (slide.iconVector != null) {
-                    Icon(
-                        imageVector = slide.iconVector,
-                        contentDescription = null,
-                        tint = slide.badgeColor,
-                        modifier = Modifier.size(40.dp)
-                    )
-                }
-            }
-
-            Spacer(Modifier.height(14.dp))
-
-            // Badge
-            Surface(
-                shape = RoundedCornerShape(6.dp),
-                color = slide.badgeColor.copy(alpha = 0.15f),
-                border = BorderStroke(1.dp, slide.badgeColor.copy(alpha = 0.35f))
-            ) {
-                Text(
-                    text = slide.badge,
-                    color = slide.badgeColor,
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = 1.sp,
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                )
-            }
-
-            Spacer(Modifier.height(10.dp))
-
-            Text(
-                text = slide.title,
-                color = OnBg,
-                fontSize = 22.sp,
-                fontWeight = FontWeight.Bold,
-                textAlign = TextAlign.Center
-            )
-
-            Spacer(Modifier.height(4.dp))
-
-            Text(
-                text = slide.subtitle,
-                color = Dim,
-                fontSize = 13.sp,
-                lineHeight = 18.sp,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.padding(horizontal = 8.dp)
-            )
-
-            Spacer(Modifier.height(20.dp))
-
-            // Highlight Bullets
-            Column(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                slide.bullets.forEach { (text, color) ->
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = Surf,
-                        border = BorderStroke(1.2.dp, CardBorder),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 13.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(9.dp)
-                                    .clip(CircleShape)
-                                    .background(color)
-                            )
-                            Text(
-                                text = text,
-                                color = OnBg,
-                                fontSize = 13.5.sp,
-                                fontWeight = FontWeight.Medium,
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        // ── Bottom: Indicators & Controls ──
-        Column(
-            modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
-            // Dots indicator
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.Center,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                slides.indices.forEach { index ->
-                    val isSelected = index == currentIndex
-                    Box(
-                        modifier = Modifier
-                            .padding(horizontal = 4.dp)
-                            .height(6.dp)
-                            .width(if (isSelected) 24.dp else 6.dp)
-                            .clip(RoundedCornerShape(3.dp))
-                            .background(if (isSelected) Green else Dim.copy(alpha = 0.3f))
-                    )
-                }
-            }
-
-            // Action Buttons
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                if (currentIndex > 0) {
-                    OutlinedButton(
-                        onClick = { currentIndex-- },
-                        shape = RoundedCornerShape(12.dp),
-                        border = BorderStroke(1.2.dp, CardBorder),
-                        colors = ButtonDefaults.outlinedButtonColors(contentColor = OnBg),
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(50.dp)
-                    ) {
-                        Text("Back", fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                    }
-                }
-
-                Button(
-                    onClick = {
-                        if (currentIndex < slides.size - 1) {
-                            currentIndex++
-                        } else {
-                            onComplete()
-                        }
-                    },
-                    shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = Green),
-                    modifier = Modifier
-                        .weight(if (currentIndex > 0) 2f else 1f)
-                        .height(50.dp)
-                ) {
-                    Text(
-                        text = if (currentIndex < slides.size - 1) "Continue" else "Get Started",
-                        color = OnGreen,
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    Icon(
-                        imageVector = if (currentIndex < slides.size - 1) Icons.Default.ChevronRight else Icons.AutoMirrored.Filled.ArrowForward,
-                        contentDescription = null,
-                        tint = OnGreen,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-            }
-        }
-    }
-}
-
-/* ═══════════════════════════════════════════════════
-   ULTRA-SLEEK ZERO-SCROLL SETUP SCREEN (NO CLUTTER)
-═══════════════════════════════════════════════════ */
-@Composable
-fun CompactSetupScreen(
-    shizukuOk: Boolean, usageOk: Boolean, notifOk: Boolean, batteryOk: Boolean,
-    onGrantShizuku: () -> Unit, onGrantUsage: () -> Unit, onGrantNotif: () -> Unit, onGrantBattery: () -> Unit,
-    onContinue: () -> Unit
-) {
-    val allRequired = shizukuOk && usageOk && notifOk
-
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(BG)
-            .statusBarsPadding()
-            .navigationBarsPadding()
-            .padding(horizontal = 20.dp, vertical = 20.dp),
-        verticalArrangement = Arrangement.SpaceBetween
-    ) {
-        // ── Top: Minimal Hero ──
-        Column(
-            modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            Image(
-                painter = painterResource(id = R.drawable.ic_app_logo),
-                contentDescription = "NetCordon",
-                modifier = Modifier
-                    .size(56.dp)
-                    .clip(RoundedCornerShape(16.dp))
-            )
-            Spacer(Modifier.height(12.dp))
-            Text(
-                "App Permissions",
-                color = OnBg,
-                fontSize = 20.sp,
-                fontWeight = FontWeight.Bold,
-                textAlign = TextAlign.Center
-            )
-            Spacer(Modifier.height(4.dp))
-            Text(
-                "Grant permissions to start",
-                color = Dim,
-                fontSize = 12.sp,
-                textAlign = TextAlign.Center
-            )
-        }
-
-        // ── Center: 4 Compact Rows ──
-        Column(
-            modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            MinimalPermRow(
-                title = "Shizuku Service",
-                desc = "ADB policy execution",
-                granted = shizukuOk,
-                required = true,
-                btnText = "Authorize",
-                onGrant = onGrantShizuku
-            )
-
-            MinimalPermRow(
-                title = "Usage Access",
-                desc = "Foreground app detection",
-                granted = usageOk,
-                required = true,
-                btnText = "Grant",
-                onGrant = onGrantUsage
-            )
-
-            MinimalPermRow(
-                title = "Notifications",
-                desc = "Background service status",
-                granted = notifOk,
-                required = true,
-                btnText = "Grant",
-                onGrant = onGrantNotif
-            )
-
-            MinimalPermRow(
-                title = "Battery Optimization",
-                desc = "Keep service alive in background",
-                granted = batteryOk,
-                required = false,
-                btnText = "Ignore",
-                onGrant = onGrantBattery
-            )
-        }
-
-        // ── Bottom: Continue Button ──
-        Button(
-            onClick = onContinue,
-            enabled = allRequired,
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(50.dp),
-            colors = ButtonDefaults.buttonColors(
-                containerColor = Green,
-                disabledContainerColor = Surf2
-            ),
-            shape = RoundedCornerShape(12.dp)
-        ) {
-            Text(
-                text = if (allRequired) "Continue to App" else "Grant required permissions",
-                fontSize = 15.sp,
-                fontWeight = FontWeight.Bold,
-                color = if (allRequired) OnGreen else Dim
-            )
-        }
-    }
-}
-
-/* ─── Compact Minimal Permission Row (Single Line Clean Design) ─── */
-@Composable
-fun MinimalPermRow(
-    title: String,
-    desc: String,
-    granted: Boolean,
-    required: Boolean,
-    btnText: String,
-    onGrant: () -> Unit
-) {
-    Surface(
-        color = Surf,
-        shape = RoundedCornerShape(12.dp),
-        border = BorderStroke(1.2.dp, if (granted) Green.copy(alpha = 0.35f) else CardBorder),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            // Status Icon
-            Icon(
-                if (granted) Icons.Default.CheckCircle else Icons.Default.RadioButtonUnchecked,
-                null,
-                tint = if (granted) Green else Dim,
-                modifier = Modifier.size(20.dp)
-            )
-
-            // Text Info
-            Column(modifier = Modifier.weight(1f)) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Text(
-                        text = title,
-                        color = OnBg,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        softWrap = false
-                    )
-                    if (!granted && required) {
-                        Surface(
-                            color = Red.copy(alpha = 0.14f),
-                            shape = RoundedCornerShape(4.dp)
-                        ) {
-                            Text(
-                                text = "REQUIRED",
-                                color = Red,
-                                fontSize = 9.sp,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                softWrap = false,
-                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
-                            )
-                        }
-                    }
-                }
-                Spacer(Modifier.height(1.dp))
-                Text(
-                    text = desc,
-                    color = Dim,
-                    fontSize = 11.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-
-            // Grant Action Button (Fixed Width 76.dp & Height 32.dp)
-            if (granted) {
-                Surface(
-                    color = Green.copy(alpha = 0.12f),
-                    shape = RoundedCornerShape(8.dp),
-                    border = BorderStroke(1.2.dp, Green.copy(alpha = 0.35f)),
-                    modifier = Modifier.width(76.dp).height(32.dp)
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Text(
-                            "DONE",
-                            color = Green,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                }
-            } else {
-                Button(
-                    onClick = onGrant,
-                    shape = RoundedCornerShape(8.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = if (required) Green.copy(alpha = 0.15f) else Surf2,
-                        contentColor = if (required) Green else OnBg
-                    ),
-                    border = BorderStroke(1.2.dp, if (required) Green.copy(alpha = 0.5f) else CardBorder),
-                    contentPadding = PaddingValues(0.dp),
-                    modifier = Modifier.width(76.dp).height(32.dp)
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Text(btnText, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                    }
-                }
-            }
-        }
-    }
-}
-
 /* ─── 3-Step Live Shizuku Setup Card ─── */
 @Composable
 fun ShizukuSetupCard(
@@ -2515,10 +2025,12 @@ fun HomeContent(
     apps: List<AppInfo>,
     showPkg: Boolean,
     shizukuOk: Boolean,
+    usageOk: Boolean = true,
     chain3Enabled: Boolean? = null,
     serviceOn: Boolean,
     onShizukuRetry: () -> Unit,
     onGrantShizuku: () -> Unit = {},
+    onGrantUsage: () -> Unit = {},
     onRepairChain3: () -> Unit = {},
     onOpenPolicy: (AppInfo) -> Unit,
     onBulkApply: (Set<String>, AppIsolationMode) -> Unit = { _, _ -> },
@@ -2586,6 +2098,42 @@ fun HomeContent(
                         Text("Chain-3 engine disabled", color = OnBg, fontSize = 12.sp, modifier = Modifier.weight(1f))
                         TextButton(onClick = onRepairChain3, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) {
                             Text("ENABLE", color = Yellow, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            }
+
+            // Inline Usage Access banner (Android forces Settings screen)
+            if (!usageOk) item(key = "usage_access_banner") {
+                Surface(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp),
+                    shape = RoundedCornerShape(12.dp),
+                    color = Yellow.copy(alpha = 0.1f),
+                    border = BorderStroke(1.2.dp, Yellow.copy(alpha = 0.42f))
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Default.DataUsage, null, tint = Yellow, modifier = Modifier.size(18.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Usage Access needed", color = OnBg, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            Text(
+                                "Android requires Settings screen for foreground app detection.",
+                                color = Dim,
+                                fontSize = 10.5.sp,
+                                lineHeight = 14.sp
+                            )
+                        }
+                        Button(
+                            onClick = onGrantUsage,
+                            shape = RoundedCornerShape(8.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = Yellow, contentColor = ncReadableOn(Yellow)),
+                            contentPadding = PaddingValues(horizontal = 11.dp, vertical = 0.dp),
+                            modifier = Modifier.height(30.dp)
+                        ) {
+                            Text("Open", fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                         }
                     }
                 }
@@ -5993,12 +5541,6 @@ fun SettingsScreen(
         }
     }
 
-    var showKeepAliveDialog by remember { mutableStateOf(false) }
-    var showShizukuTestDialog by remember { mutableStateOf(false) }
-    var shizukuTestMessage by remember { mutableStateOf("") }
-    var shizukuTestSuccess by remember { mutableStateOf(false) }
-    var isTestingShizuku by remember { mutableStateOf(false) }
-
     var showRestoreDefaultsDialog by remember { mutableStateOf(false) }
     var showLogsDialog by remember { mutableStateOf(false) }
     var showBugReportDialog by remember { mutableStateOf(false) }
@@ -6592,255 +6134,6 @@ fun SettingsScreen(
         }
     }
 
-    if (showShizukuTestDialog) {
-        val isAvail = ShizukuManager.isShizukuAvailable()
-        val hasP = ShizukuManager.hasShizukuPermission()
-        val badgeColor = if (shizukuTestSuccess) Green else if (isAvail) Yellow else Red
-        Dialog(
-            onDismissRequest = { showShizukuTestDialog = false },
-            properties = DialogProperties(usePlatformDefaultWidth = false)
-        ) {
-            Box(
-                modifier = Modifier
-                    .padding(horizontal = 24.dp)
-                    .widthIn(max = 268.dp)
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(18.dp))
-                    .background(Surf)
-                    .border(1.dp, CardBorder, RoundedCornerShape(18.dp))
-                    .padding(14.dp)
-            ) {
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(34.dp)
-                            .clip(CircleShape)
-                            .background(ncIconTintBg(badgeColor, tc.isDark))
-                            .border(1.dp, badgeColor.copy(alpha = 0.45f), CircleShape),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = if (shizukuTestSuccess) Icons.Default.CheckCircle else if (isAvail) Icons.Default.Security else Icons.Default.Warning,
-                            contentDescription = null,
-                            tint = badgeColor,
-                            modifier = Modifier.size(17.dp)
-                        )
-                    }
-
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text(
-                            text = if (shizukuTestSuccess) "Shizuku Verified" else if (isAvail) "Permission Required" else "Shizuku Not Running",
-                            color = OnBg,
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Bold,
-                            textAlign = TextAlign.Center
-                        )
-                        Text(
-                            text = if (shizukuTestSuccess)
-                                "Network policy engine operational"
-                            else if (isAvail)
-                                "Shizuku detected; grant permission"
-                            else
-                                "Start Shizuku via Wireless Debugging",
-                            color = Dim,
-                            fontSize = 10.sp,
-                            textAlign = TextAlign.Center,
-                            lineHeight = 13.5.sp
-                        )
-                    }
-
-                    if (shizukuTestSuccess) {
-                        Column(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalArrangement = Arrangement.spacedBy(5.dp)
-                        ) {
-                            DiagnosticMetricCard(
-                                icon = Icons.Default.Bolt,
-                                label = "Binder IPC",
-                                detail = "Active (<1ms)",
-                                status = "PASS",
-                                statusColor = Green
-                            )
-                            DiagnosticMetricCard(
-                                icon = Icons.Default.Security,
-                                label = "ADB Shell",
-                                detail = "UID 2000 granted",
-                                status = "OK",
-                                statusColor = Green
-                            )
-                            DiagnosticMetricCard(
-                                icon = Icons.Default.SignalCellularAlt,
-                                label = "Chain-3 Filter",
-                                detail = shizukuTestMessage.ifBlank { "Ready" },
-                                status = "ACTIVE",
-                                statusColor = Green
-                            )
-                        }
-                    } else {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(BG)
-                                .border(1.dp, Div, RoundedCornerShape(10.dp))
-                                .padding(9.dp)
-                        ) {
-                            Text(
-                                text = if (isAvail && !hasP) {
-                                    "1. NetCordon needs ADB shell permission.\n2. Tap Authorize below to prompt Shizuku."
-                                } else {
-                                    "1. Enable Wireless Debugging in Developer Options.\n2. Open Shizuku and start the service.\n3. Return and tap Test Connection."
-                                },
-                                color = Dim,
-                                fontSize = 10.sp,
-                                lineHeight = 14.sp
-                            )
-                        }
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(7.dp)
-                    ) {
-                        if (!shizukuTestSuccess) {
-                            Button(
-                                onClick = { showShizukuTestDialog = false },
-                                colors = ButtonDefaults.buttonColors(containerColor = Surf2, contentColor = Dim),
-                                border = BorderStroke(1.dp, CardBorder),
-                                shape = RoundedCornerShape(9.dp),
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                                modifier = Modifier.weight(1f).height(32.dp)
-                            ) {
-                                Text("Close", fontSize = 11.5.sp, maxLines = 1)
-                            }
-                        }
-                        Button(
-                            onClick = {
-                                showShizukuTestDialog = false
-                                if (!shizukuTestSuccess) {
-                                    if (isAvail && !hasP) {
-                                        onGrantShizuku()
-                                    } else {
-                                        val launchIntent = ctx.packageManager.getLaunchIntentForPackage("moe.shizuku.privileged.api")
-                                        if (launchIntent != null) {
-                                            try {
-                                                ctx.startActivity(launchIntent)
-                                            } catch (_: Exception) {
-                                                onShowToast("Unable to open Shizuku")
-                                            }
-                                        } else {
-                                            ncOpenUrl(ctx, "https://shizuku.rikka.app", onShowToast)
-                                        }
-                                    }
-                                }
-                            },
-                            shape = RoundedCornerShape(9.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = if (shizukuTestSuccess) Green else if (isAvail) Yellow else Green,
-                                contentColor = if (shizukuTestSuccess) OnGreen else if (isAvail) ncReadableOn(Yellow) else OnGreen
-                            ),
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                            modifier = Modifier.weight(1.15f).height(32.dp)
-                        ) {
-                            Text(
-                                text = if (shizukuTestSuccess) "Got it" else if (isAvail) "Authorize" else "Open Shizuku",
-                                fontSize = 11.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1
-                            )
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    if (showKeepAliveDialog) {
-        Dialog(
-            onDismissRequest = { showKeepAliveDialog = false },
-            properties = DialogProperties(usePlatformDefaultWidth = false)
-        ) {
-            Box(
-                modifier = Modifier
-                    .padding(horizontal = 24.dp)
-                    .widthIn(max = 240.dp)
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(18.dp))
-                    .background(Surf)
-                    .border(1.dp, CardBorder, RoundedCornerShape(18.dp))
-                    .padding(14.dp)
-            ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Box(
-                        modifier = Modifier
-                            .size(34.dp)
-                            .clip(CircleShape)
-                            .background(ncIconTintBg(Blue, tc.isDark))
-                            .border(1.dp, Blue.copy(alpha = 0.45f), CircleShape),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(Icons.Default.HealthAndSafety, null, tint = Blue, modifier = Modifier.size(17.dp))
-                    }
-
-                    Spacer(Modifier.height(8.dp))
-
-                    Text("Keep NetCordon Alive", color = OnBg, fontSize = 14.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
-
-                    Spacer(Modifier.height(6.dp))
-
-                    Text(
-                        text = "1. Recents → Long-press NetCordon → Lock.\n2. App Info → Autostart → ON.\n3. Battery Saver → No restrictions.",
-                        color = Dim,
-                        fontSize = 10.5.sp,
-                        lineHeight = 15.sp,
-                        textAlign = TextAlign.Start,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-
-                    Spacer(Modifier.height(12.dp))
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(7.dp)
-                    ) {
-                        Button(
-                            onClick = { showKeepAliveDialog = false },
-                            colors = ButtonDefaults.buttonColors(containerColor = Surf2, contentColor = Dim),
-                            border = BorderStroke(1.dp, CardBorder),
-                            shape = RoundedCornerShape(9.dp),
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                            modifier = Modifier.weight(1f).height(32.dp)
-                        ) {
-                            Text("Close", fontSize = 11.5.sp, maxLines = 1)
-                        }
-                        Button(
-                            onClick = {
-                                showKeepAliveDialog = false
-                                try {
-                                    ctx.startActivity(
-                                        Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${ctx.packageName}"))
-                                    )
-                                } catch (_: Exception) {
-                                    onShowToast("Unable to open app info")
-                                }
-                            },
-                            colors = ButtonDefaults.buttonColors(containerColor = Green, contentColor = OnGreen),
-                            shape = RoundedCornerShape(9.dp),
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                            modifier = Modifier.weight(1.15f).height(32.dp)
-                        ) {
-                            Text("App Info", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, maxLines = 1)
-                        }
-                    }
-                }
-            }
-        }
-    }
-
     val effectiveListState = settingsListState ?: rememberLazyListState()
     val backdrop = if (AppThemeMeta.hasArt) Color.Transparent else ncInsetBg()
 
@@ -7256,46 +6549,6 @@ fun SettingsScreen(
                     NCSectionTitle("Engine")
                     NCGroupCard {
                         NCActionRow(
-                            icon = Icons.Default.Bolt,
-                            iconBg = ncIconTintBg(if (shizukuOk) p.mint else p.coral, tc.isDark),
-                            iconTint = if (shizukuOk) p.mint else p.coral,
-                            title = "Test Shizuku Connection",
-                            subtitle = if (shizukuOk) "UID 2000 ADB shell ready" else "Check service & permission",
-                            badgeText = if (isTestingShizuku) "..." else if (shizukuOk) "OK" else "Check",
-                            badgeTint = if (shizukuOk) p.mint else p.amber,
-                            onClick = {
-                                if (isTestingShizuku) return@NCActionRow
-                                val isAvailable = ShizukuManager.isShizukuAvailable()
-                                val hasPerm = ShizukuManager.hasShizukuPermission()
-                                if (isAvailable && hasPerm) {
-                                    isTestingShizuku = true
-                                    coroutineScope.launch {
-                                        var shellOk = false
-                                        var shellOut = ""
-                                        withContext(Dispatchers.IO) {
-                                            shellOk = ShizukuManager.executeCommand(
-                                                "id -u; cmd connectivity get-chain3-enabled",
-                                                callback = { _, out -> shellOut = out }
-                                            )
-                                        }
-                                        isTestingShizuku = false
-                                        shizukuTestSuccess = shellOk
-                                        shizukuTestMessage = if (shellOk) shellOut else "Failed: $shellOut"
-                                        showShizukuTestDialog = true
-                                    }
-                                } else if (isAvailable) {
-                                    shizukuTestSuccess = false
-                                    shizukuTestMessage = "Permission missing"
-                                    showShizukuTestDialog = true
-                                } else {
-                                    shizukuTestSuccess = false
-                                    shizukuTestMessage = "Shizuku not running"
-                                    showShizukuTestDialog = true
-                                }
-                            }
-                        )
-                        NCGroupDivider()
-                        NCActionRow(
                             icon = Icons.Default.Security,
                             iconBg = ncIconTintBg(
                                 when (chain3Enabled) {
@@ -7335,16 +6588,6 @@ fun SettingsScreen(
                             subtitle = "Auto-start after reboot",
                             checked = bootStart,
                             onCheckedChange = onBoot
-                        )
-                        NCGroupDivider()
-                        NCActionRow(
-                            icon = Icons.Default.HealthAndSafety,
-                            iconBg = ncIconTintBg(Blue, tc.isDark),
-                            iconTint = Blue,
-                            title = "Keep-Alive Guide",
-                            subtitle = "HyperOS / OEM autostart & lock",
-                            showChevron = true,
-                            onClick = { showKeepAliveDialog = true }
                         )
                     }
                 }
@@ -8150,55 +7393,3 @@ private fun ncBuildDiagnosticReport(
         logs.take(120).forEach { appendLine(it) }
     }
 }.trimEnd()
-
-@Composable
-private fun DiagnosticMetricCard(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    label: String,
-    detail: String,
-    status: String,
-    statusColor: Color
-) {
-    Surface(
-        color = Surf2,
-        shape = RoundedCornerShape(10.dp),
-        border = BorderStroke(1.dp, CardBorder),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 9.dp, vertical = 7.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(26.dp)
-                    .background(statusColor.copy(alpha = 0.14f), CircleShape),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(icon, null, tint = statusColor, modifier = Modifier.size(13.dp))
-            }
-
-            Column(modifier = Modifier.weight(1f)) {
-                Text(label, color = OnBg, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
-                Text(detail, color = Dim, fontSize = 9.5.sp, lineHeight = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-
-            Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(6.dp))
-                    .background(statusColor.copy(alpha = 0.15f))
-                    .padding(horizontal = 6.dp, vertical = 2.dp)
-            ) {
-                Text(
-                    text = status,
-                    color = statusColor,
-                    fontSize = 9.sp,
-                    fontWeight = FontWeight.ExtraBold
-                )
-            }
-        }
-    }
-}
