@@ -5,9 +5,13 @@ import android.content.Context
 import android.content.Intent
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+import java.util.concurrent.atomic.AtomicBoolean
 
 class UpdateNotificationReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
@@ -27,10 +31,12 @@ class UpdateNotificationReceiver : BroadcastReceiver() {
                 val pendingResult = goAsync()
                 scope.launch {
                     try {
-                        UpdateNotifier.checkAndNotify(appCtx, notifyIfAvailable = true)
+                        withTimeoutOrNull(GO_ASYNC_TIMEOUT_MS) {
+                            UpdateNotifier.checkAndNotify(appCtx, notifyIfAvailable = true)
+                        }
                     } catch (_: Exception) {
                     } finally {
-                        pendingResult.finish()
+                        runCatching { pendingResult.finish() }
                     }
                 }
             }
@@ -38,33 +44,45 @@ class UpdateNotificationReceiver : BroadcastReceiver() {
             UpdateNotifier.ACTION_DOWNLOAD -> {
                 val versionTag = intent.getStringExtra(UpdateNotifier.EXTRA_VERSION_TAG).orEmpty()
                 val downloadUrl = intent.getStringExtra(UpdateNotifier.EXTRA_DOWNLOAD_URL).orEmpty()
-                if (downloadUrl.isBlank()) {
+                if (!AppUpdateManager.isValidApkDownloadUrl(downloadUrl)) {
                     UpdateNotifier.showErrorNotification(appCtx)
                     return
                 }
 
-                UpdateNotifier.cancelActiveDownload(appCtx)
                 val pendingResult = goAsync()
-                var currentJob: kotlinx.coroutines.Job? = null
-                val job = scope.launch {
-                    try {
-                        UpdateNotifier.downloadFromNotification(appCtx, versionTag, downloadUrl)
-                    } catch (_: CancellationException) {
-                        UpdateNotifier.cancelNotification(appCtx)
-                    } catch (_: Exception) {
-                        UpdateNotifier.showErrorNotification(appCtx)
-                    } finally {
-                        currentJob?.let { UpdateNotifier.clearActiveDownloadJob(it) }
-                        pendingResult.finish()
+                val finished = AtomicBoolean(false)
+                fun finishPending() {
+                    if (finished.compareAndSet(false, true)) {
+                        runCatching { pendingResult.finish() }
                     }
                 }
-                currentJob = job
-                UpdateNotifier.setActiveDownloadJob(job)
+
+                val token = UpdateNotifier.nextDownloadToken()
+                val guardJob = scope.launch {
+                    delay(GO_ASYNC_TIMEOUT_MS)
+                    finishPending()
+                }
+                val job = scope.launch(start = CoroutineStart.LAZY) {
+                    try {
+                        UpdateNotifier.downloadFromNotification(appCtx, versionTag, downloadUrl, token)
+                    } catch (_: CancellationException) {
+                        UpdateNotifier.cancelNotificationIfTokenMatches(appCtx, token)
+                    } catch (_: Exception) {
+                        UpdateNotifier.showErrorNotificationIfTokenMatches(appCtx, token)
+                    } finally {
+                        guardJob.cancel()
+                        UpdateNotifier.clearActiveDownloadJob(token)
+                        finishPending()
+                    }
+                }
+                UpdateNotifier.registerActiveDownloadJob(token, job)
+                job.start()
             }
         }
     }
 
     companion object {
+        private const val GO_ASYNC_TIMEOUT_MS = 8_500L
         private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     }
 }

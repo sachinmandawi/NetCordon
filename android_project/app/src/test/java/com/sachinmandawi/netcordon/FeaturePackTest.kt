@@ -97,4 +97,23 @@ class FeaturePackTest {
         // Right half snaps to right edge minus view width and margin
         assertEquals(524, FloatingSpeedometerService.computeSnappedX(currentX = 400, viewWidth = 180, screenWidth = 720, marginPx = 16))
     }
+
+    @Test
+    fun testPackageValidationBlocksShellInjection() {
+        assertTrue(ShizukuManager.isValidPackageName("com.whatsapp"))
+        assertTrue(ShizukuManager.isValidPackageName("com.example.app_1"))
+        assertTrue(ShizukuManager.isValidPackageName("android"))
+        assertFalse(ShizukuManager.isValidPackageName(""))
+        assertFalse(ShizukuManager.isValidPackageName("com.foo; rm -rf / #"))
+        assertFalse(ShizukuManager.isValidPackageName("com.foo\$(id)"))
+        assertFalse(ShizukuManager.isValidPackageName("com.foo`id`"))
+        assertFalse(ShizukuManager.isValidPackageName("com.foo && echo hi"))
+
+        assertTrue(
+            ShizukuManager.buildAppIsolationCommands("com.foo; id", 10001, AppIsolationMode.TOTAL_BLACKOUT).isEmpty()
+        )
+        assertTrue(
+            ShizukuManager.buildAppIsolationCommands("com.whatsapp", -1, AppIsolationMode.TOTAL_BLACKOUT).isEmpty()
+        )
+    }
 }

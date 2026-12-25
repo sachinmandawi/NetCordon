@@ -92,14 +92,18 @@ object AppUpdateManager {
                     val asset = assets.optJSONObject(i) ?: continue
                     val name = asset.optString("name", "")
                     if (name.endsWith(".apk", ignoreCase = true)) {
-                        downloadUrl = asset.optString("browser_download_url", "")
-                        break
+                        val candidate = asset.optString("browser_download_url", "").trim()
+                        if (isHttpsUrl(candidate)) {
+                            downloadUrl = candidate
+                            break
+                        }
                     }
                 }
             }
 
+            val safeHtmlUrl = if (isHttpsUrl(htmlUrl)) htmlUrl else ""
             if (downloadUrl.isEmpty()) {
-                downloadUrl = htmlUrl
+                downloadUrl = safeHtmlUrl
             }
 
             val isNewer = isVersionNewer(latestVersion, currentVersion)
@@ -110,7 +114,7 @@ object AppUpdateManager {
                 currentVersion = "v$currentVersion",
                 releaseNotes = releaseNotes,
                 downloadUrl = downloadUrl,
-                htmlUrl = htmlUrl
+                htmlUrl = safeHtmlUrl
             )
         } catch (e: Exception) {
             UpdateCheckResult(
@@ -196,17 +200,76 @@ object AppUpdateManager {
         return false
     }
 
+    internal fun isHttpsUrl(url: String): Boolean {
+        if (url.isBlank()) return false
+        return try {
+            val parsed = URL(url.trim())
+            parsed.protocol.equals("https", ignoreCase = true) && !parsed.host.isNullOrBlank()
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    internal fun isValidApkDownloadUrl(url: String): Boolean {
+        if (!isHttpsUrl(url)) return false
+        return try {
+            val path = URL(url.trim()).path
+            path.endsWith(".apk", ignoreCase = true)
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    internal fun isValidApkFile(file: File): Boolean {
+        if (!file.isFile || file.length() <= 4L) return false
+        return try {
+            file.inputStream().use { input ->
+                val header = ByteArray(4)
+                val read = input.read(header)
+                read == 4 &&
+                    header[0] == 0x50.toByte() &&
+                    header[1] == 0x4B.toByte() &&
+                    header[2] == 0x03.toByte() &&
+                    header[3] == 0x04.toByte()
+            }
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun cleanupStaleTempApks(cacheDir: File) {
+        val cutoffMs = System.currentTimeMillis() - 60L * 60L * 1000L
+        runCatching {
+            cacheDir.listFiles { f ->
+                f.isFile && f.name.startsWith("netcordon_upd_") && f.name.endsWith(".part")
+            }?.forEach { stale ->
+                if (stale.lastModified() < cutoffMs) {
+                    stale.delete()
+                }
+            }
+        }
+    }
+
     suspend fun downloadApkWithProgress(
         context: Context,
         downloadUrl: String,
         onProgress: (downloadedBytes: Long, totalBytes: Long) -> Unit
     ): Result<File> = withContext(Dispatchers.IO) {
+        cleanupStaleTempApks(context.cacheDir)
         val outputFile = File(context.cacheDir, "NetCordon_latest_update.apk")
+        var tmpFile: File? = null
         var realConn: HttpURLConnection? = null
         try {
-            var currentUrl = downloadUrl
+            if (!isHttpsUrl(downloadUrl)) {
+                return@withContext Result.failure(Exception("Update URL must use HTTPS"))
+            }
+            var currentUrl = downloadUrl.trim()
             var redirectCount = 0
             while (redirectCount < 5) {
+                if (!isActive) throw CancellationException("Download cancelled")
+                if (!isHttpsUrl(currentUrl)) {
+                    return@withContext Result.failure(Exception("Refusing insecure redirect URL"))
+                }
                 val conn = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
                     connectTimeout = 15000
                     readTimeout = 30000
@@ -224,7 +287,11 @@ object AppUpdateManager {
                     if (nextUrl.isNullOrBlank()) {
                         return@withContext Result.failure(Exception("Invalid redirect URL"))
                     }
-                    currentUrl = URL(URL(currentUrl), nextUrl).toString()
+                    val resolvedUrl = URL(URL(currentUrl), nextUrl).toString()
+                    if (!isHttpsUrl(resolvedUrl)) {
+                        return@withContext Result.failure(Exception("Refusing non-HTTPS redirect"))
+                    }
+                    currentUrl = resolvedUrl
                     redirectCount++
                 } else {
                     realConn = conn
@@ -233,19 +300,21 @@ object AppUpdateManager {
             }
 
             val finalConn = realConn ?: return@withContext Result.failure(Exception("Too many redirects while downloading update"))
+            if (!isActive) throw CancellationException("Download cancelled")
             val finalCode = finalConn.responseCode
             if (finalCode != HttpURLConnection.HTTP_OK) {
                 return@withContext Result.failure(Exception("Download failed (HTTP $finalCode)"))
             }
 
             val totalBytes = finalConn.contentLengthLong
-            if (outputFile.exists()) outputFile.delete()
+            val partFile = File.createTempFile("netcordon_upd_", ".part", context.cacheDir)
+            tmpFile = partFile
             var lastReportAt = 0L
+            var totalRead = 0L
             finalConn.inputStream.use { input ->
-                FileOutputStream(outputFile).use { output ->
+                FileOutputStream(partFile).use { output ->
                     val buffer = ByteArray(64 * 1024)
                     var bytesRead: Int
-                    var totalRead = 0L
                     while (input.read(buffer).also { bytesRead = it } != -1) {
                         if (!isActive) throw CancellationException("Download cancelled")
                         output.write(buffer, 0, bytesRead)
@@ -262,16 +331,37 @@ object AppUpdateManager {
                     output.flush()
                 }
             }
+
+            if (totalRead <= 0L || partFile.length() <= 0L) {
+                partFile.delete()
+                return@withContext Result.failure(Exception("Downloaded update file is empty"))
+            }
+            if (totalBytes > 0L && partFile.length() != totalBytes) {
+                partFile.delete()
+                return@withContext Result.failure(Exception("Incomplete update download"))
+            }
+            if (!isValidApkFile(partFile)) {
+                partFile.delete()
+                return@withContext Result.failure(Exception("Downloaded file is not a valid APK"))
+            }
+            if (!isActive) throw CancellationException("Download cancelled")
+
+            if (!partFile.renameTo(outputFile)) {
+                partFile.copyTo(outputFile, overwrite = true)
+                partFile.delete()
+            }
+            tmpFile = null
+
             val finalTotal = if (totalBytes > 0L) totalBytes else outputFile.length()
             withContext(Dispatchers.Main) {
                 onProgress(outputFile.length(), finalTotal)
             }
             Result.success(outputFile)
         } catch (ce: CancellationException) {
-            if (outputFile.exists()) outputFile.delete()
+            tmpFile?.let { if (it.exists()) it.delete() }
             throw ce
         } catch (e: Exception) {
-            if (outputFile.exists()) outputFile.delete()
+            tmpFile?.let { if (it.exists()) it.delete() }
             Result.failure(e)
         } finally {
             realConn?.disconnect()
@@ -284,81 +374,13 @@ object AppUpdateManager {
         onProgress: (Float) -> Unit,
         onComplete: () -> Unit,
         onError: (String) -> Unit
-    ) = withContext(Dispatchers.IO) {
-        val outputFile = File(context.cacheDir, "NetCordon_latest_update.apk")
-        var realConn: HttpURLConnection? = null
-        try {
-            var currentUrl = downloadUrl
-            var redirectCount = 0
-            while (redirectCount < 5) {
-                val conn = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
-                    connectTimeout = 15000
-                    readTimeout = 30000
-                    setRequestProperty("User-Agent", "NetCordon-Android")
-                    instanceFollowRedirects = false
-                }
-                val code = conn.responseCode
-                if (code == HttpURLConnection.HTTP_MOVED_PERM ||
-                    code == HttpURLConnection.HTTP_MOVED_TEMP ||
-                    code == HttpURLConnection.HTTP_SEE_OTHER ||
-                    code == 307 || code == 308
-                ) {
-                    val nextUrl = conn.getHeaderField("Location")
-                    conn.disconnect()
-                    if (nextUrl.isNullOrBlank()) {
-                        withContext(Dispatchers.Main) {
-                            onError("Invalid redirect URL")
-                        }
-                        return@withContext
-                    }
-                    currentUrl = URL(URL(currentUrl), nextUrl).toString()
-                    redirectCount++
-                } else {
-                    realConn = conn
-                    break
-                }
+    ) {
+        val result = downloadApkWithProgress(context, downloadUrl) { done, total ->
+            if (total > 0L) {
+                onProgress((done.toFloat() / total.toFloat()).coerceIn(0f, 1f))
             }
-
-            val finalConn = realConn ?: run {
-                withContext(Dispatchers.Main) {
-                    onError("Too many redirects while downloading update")
-                }
-                return@withContext
-            }
-
-            val finalCode = finalConn.responseCode
-            if (finalCode != HttpURLConnection.HTTP_OK) {
-                withContext(Dispatchers.Main) {
-                    onError("Download failed (HTTP $finalCode)")
-                }
-                return@withContext
-            }
-
-            val totalBytes = finalConn.contentLengthLong
-            if (outputFile.exists()) {
-                outputFile.delete()
-            }
-
-            finalConn.inputStream.use { input ->
-                FileOutputStream(outputFile).use { output ->
-                    val buffer = ByteArray(8192)
-                    var bytesRead: Int
-                    var totalRead = 0L
-
-                    while (input.read(buffer).also { bytesRead = it } != -1) {
-                        output.write(buffer, 0, bytesRead)
-                        totalRead += bytesRead
-                        if (totalBytes > 0) {
-                            val progress = totalRead.toFloat() / totalBytes.toFloat()
-                            withContext(Dispatchers.Main) {
-                                onProgress(progress.coerceIn(0f, 1f))
-                            }
-                        }
-                    }
-                    output.flush()
-                }
-            }
-
+        }
+        result.onSuccess { outputFile ->
             val installError = withContext(Dispatchers.Main) {
                 installApk(context, outputFile)
             }
@@ -369,13 +391,12 @@ object AppUpdateManager {
                     onError(installError)
                 }
             }
-        } catch (e: Exception) {
-            if (outputFile.exists()) outputFile.delete()
-            withContext(Dispatchers.Main) {
-                onError(e.localizedMessage ?: "Download failed")
+        }.onFailure { err ->
+            if (err !is CancellationException) {
+                withContext(Dispatchers.Main) {
+                    onError(err.localizedMessage ?: "Download failed")
+                }
             }
-        } finally {
-            realConn?.disconnect()
         }
     }
 

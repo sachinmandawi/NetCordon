@@ -9,6 +9,10 @@ import java.io.InputStreamReader
 
 object ShizukuManager {
     private const val TAG = "ShizukuManager"
+    private val PACKAGE_NAME_REGEX = Regex("^[a-zA-Z0-9_]+(\\.[a-zA-Z0-9_]+)*$")
+
+    internal fun isValidPackageName(packageName: String): Boolean =
+        packageName.isNotEmpty() && packageName.length <= 255 && PACKAGE_NAME_REGEX.matches(packageName)
 
     fun isShizukuAvailable(): Boolean {
         return try {
@@ -66,8 +70,8 @@ object ShizukuManager {
                 Runtime.getRuntime().exec(arrayOf("sh", "-c", command))
             }
 
-            val outBuf = StringBuilder()
-            val errBuf = StringBuilder()
+            val outBuf = StringBuffer()
+            val errBuf = StringBuffer()
             val outThread = Thread {
                 try {
                     outBuf.append(process.inputStream.bufferedReader().use { it.readText() })
@@ -145,7 +149,7 @@ object ShizukuManager {
      */
     fun initFirewallFramework(packageName: String? = null): Boolean {
         val cmds = mutableListOf<String>()
-        if (!packageName.isNullOrBlank()) {
+        if (!packageName.isNullOrBlank() && isValidPackageName(packageName)) {
             cmds.add("cmd appops set $packageName GET_USAGE_STATS allow")
             cmds.add("pm grant $packageName android.permission.PACKAGE_USAGE_STATS")
         }
@@ -196,6 +200,7 @@ object ShizukuManager {
         includeChain3Enable: Boolean = true,
         strictBackgroundChain3: Boolean = false
     ): List<String> {
+        if (!isValidPackageName(packageName) || uid < 0) return emptyList()
         val commands = mutableListOf<String>()
 
         when (mode) {

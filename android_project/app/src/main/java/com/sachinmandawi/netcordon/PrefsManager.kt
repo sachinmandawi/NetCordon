@@ -679,7 +679,7 @@ object PrefsManager {
         val today = getTodayDateString()
         val savedDate = prefs.getString(KEY_QUOTA_BLOCKED_DATE, "")
         if (savedDate != today) {
-            val previouslyBlocked = getQuotaBlockedPackages(context)
+            val previouslyBlocked = HashSet(getQuotaBlockedPackages(context))
             prefs.edit()
                 .putString(KEY_QUOTA_BLOCKED_DATE, today)
                 .putStringSet(KEY_QUOTA_BLOCKED_PACKAGES, emptySet())
@@ -915,7 +915,10 @@ object PrefsManager {
             val blackoutArray = root.optJSONArray("blackoutPackages")
             val blackoutSet = mutableSetOf<String>()
             if (blackoutArray != null) {
-                for (i in 0 until blackoutArray.length()) blackoutSet.add(blackoutArray.getString(i))
+                for (i in 0 until blackoutArray.length()) {
+                    val pkg = blackoutArray.optString(i, "")
+                    if (ShizukuManager.isValidPackageName(pkg)) blackoutSet.add(pkg)
+                }
             }
             saveBlackoutPackages(context, blackoutSet)
 
@@ -923,7 +926,10 @@ object PrefsManager {
             val smartShieldArray = root.optJSONArray("smartShieldPackages")
             val smartShieldSet = mutableSetOf<String>()
             if (smartShieldArray != null) {
-                for (i in 0 until smartShieldArray.length()) smartShieldSet.add(smartShieldArray.getString(i))
+                for (i in 0 until smartShieldArray.length()) {
+                    val pkg = smartShieldArray.optString(i, "")
+                    if (ShizukuManager.isValidPackageName(pkg)) smartShieldSet.add(pkg)
+                }
             }
             saveSmartShieldPackages(context, smartShieldSet)
 
@@ -940,7 +946,10 @@ object PrefsManager {
             val wifiArray = root.optJSONArray("wifiBlockedPackages")
             if (wifiArray != null) {
                 val wifiSet = mutableSetOf<String>()
-                for (i in 0 until wifiArray.length()) wifiSet.add(wifiArray.getString(i))
+                for (i in 0 until wifiArray.length()) {
+                    val pkg = wifiArray.optString(i, "")
+                    if (ShizukuManager.isValidPackageName(pkg)) wifiSet.add(pkg)
+                }
                 saveWifiBlockedPackages(context, wifiSet)
             }
 
@@ -948,7 +957,10 @@ object PrefsManager {
             val dataArray = root.optJSONArray("dataBlockedPackages")
             if (dataArray != null) {
                 val dataSet = mutableSetOf<String>()
-                for (i in 0 until dataArray.length()) dataSet.add(dataArray.getString(i))
+                for (i in 0 until dataArray.length()) {
+                    val pkg = dataArray.optString(i, "")
+                    if (ShizukuManager.isValidPackageName(pkg)) dataSet.add(pkg)
+                }
                 saveDataBlockedPackages(context, dataSet)
             }
 
@@ -956,7 +968,10 @@ object PrefsManager {
             val strictBgArray = root.optJSONArray("strictBackgroundPackages")
             if (strictBgArray != null) {
                 val strictSet = mutableSetOf<String>()
-                for (i in 0 until strictBgArray.length()) strictSet.add(strictBgArray.getString(i))
+                for (i in 0 until strictBgArray.length()) {
+                    val pkg = strictBgArray.optString(i, "")
+                    if (ShizukuManager.isValidPackageName(pkg)) strictSet.add(pkg)
+                }
                 saveStrictBackgroundPackages(context, strictSet)
             }
 
@@ -971,7 +986,10 @@ object PrefsManager {
                     for (d in 0 until daysArr.length()) days.add(daysArr.getInt(d))
                     val pkgsArr = sObj.getJSONArray("pkgs")
                     val pkgs = mutableSetOf<String>()
-                    for (p in 0 until pkgsArr.length()) pkgs.add(pkgsArr.getString(p))
+                    for (p in 0 until pkgsArr.length()) {
+                        val pkg = pkgsArr.optString(p, "")
+                        if (ShizukuManager.isValidPackageName(pkg)) pkgs.add(pkg)
+                    }
                     val modeStr = sObj.optString("mode", AppIsolationMode.TOTAL_BLACKOUT.name)
                     val mode = try { AppIsolationMode.valueOf(modeStr) } catch (e: Exception) { AppIsolationMode.TOTAL_BLACKOUT }
 
@@ -996,7 +1014,15 @@ object PrefsManager {
             // Quotas
             val quotasObj = root.optJSONObject("dailyQuotas")
             if (quotasObj != null) {
-                getPrefs(context).edit().putString(KEY_DAILY_QUOTAS, quotasObj.toString()).apply()
+                val sanitizedQuotas = JSONObject()
+                val keys = quotasObj.keys()
+                while (keys.hasNext()) {
+                    val k = keys.next()
+                    if (ShizukuManager.isValidPackageName(k)) {
+                        sanitizedQuotas.put(k, quotasObj.optLong(k, 0L))
+                    }
+                }
+                getPrefs(context).edit().putString(KEY_DAILY_QUOTAS, sanitizedQuotas.toString()).apply()
             }
 
             // Settings

@@ -107,7 +107,7 @@ class ScheduleReceiver : BroadcastReceiver() {
             }
         }
 
-        private fun cancelAlarms(context: Context, scheduleId: String) {
+        internal fun cancelAlarms(context: Context, scheduleId: String) {
             val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
 
             val startIntent = Intent(context, ScheduleReceiver::class.java).apply {

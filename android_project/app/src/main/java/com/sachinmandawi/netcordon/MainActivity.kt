@@ -26,6 +26,7 @@ import androidx.activity.ComponentActivity
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -306,13 +307,16 @@ class MainActivity : FragmentActivity() {
         }
     }
     private val isUnlocked = mutableStateOf(true)
+    private val autoPromptPending = mutableStateOf(false)
     private val pendingInstallUpdatePath = mutableStateOf<String?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         handleUpdateInstallIntent(intent)
-        isUnlocked.value = !PrefsManager.isAppLockEnabled(this)
+        val lockEnabled = PrefsManager.isAppLockEnabled(this)
+        isUnlocked.value = !lockEnabled
+        autoPromptPending.value = lockEnabled
         Shizuku.addRequestPermissionResultListener(shizukuPermListener)
 
         val isAmoledState = mutableStateOf(PrefsManager.isAmoledMode(this))
@@ -370,8 +374,11 @@ class MainActivity : FragmentActivity() {
                 }
 
                 CompositionLocalProvider(LocalThemeColors provides themeColors) {
-                    LaunchedEffect(isUnlocked.value) {
-                        if (!isUnlocked.value) {
+                    val triggerAutoUnlockIfNeeded: () -> Unit = {
+                        if (!isUnlocked.value && autoPromptPending.value &&
+                            this@MainActivity.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+                        ) {
+                            autoPromptPending.value = false
                             try {
                                 if (BiometricLockManager.canAuthenticate(this@MainActivity)) {
                                     BiometricLockManager.authenticate(
@@ -389,6 +396,17 @@ class MainActivity : FragmentActivity() {
                         }
                     }
 
+                    DisposableEffect(this@MainActivity) {
+                        val observer = LifecycleEventObserver { _, event ->
+                            if (event == Lifecycle.Event.ON_RESUME) {
+                                triggerAutoUnlockIfNeeded()
+                            }
+                        }
+                        this@MainActivity.lifecycle.addObserver(observer)
+                        triggerAutoUnlockIfNeeded()
+                        onDispose { this@MainActivity.lifecycle.removeObserver(observer) }
+                    }
+
                     val wallpaperMod = if (hasArt) {
                         Modifier.themeScreenWallpaper(meta.themeId, p.bg)
                     } else {
@@ -399,12 +417,17 @@ class MainActivity : FragmentActivity() {
                         if (!isUnlocked.value) {
                             LockScreen(
                                 onUnlockTap = {
+                                    autoPromptPending.value = false
                                     try {
-                                        BiometricLockManager.authenticate(
-                                            activity = this@MainActivity,
-                                            onSuccess = { isUnlocked.value = true },
-                                            onError = { /* Keep lock screen visible for retry */ }
-                                        )
+                                        if (BiometricLockManager.canAuthenticate(this@MainActivity)) {
+                                            BiometricLockManager.authenticate(
+                                                activity = this@MainActivity,
+                                                onSuccess = { isUnlocked.value = true },
+                                                onError = { /* Keep lock screen visible for retry */ }
+                                            )
+                                        } else {
+                                            isUnlocked.value = true
+                                        }
                                     } catch (e: Exception) {
                                         android.util.Log.e("MainActivity", "Manual unlock tap error", e)
                                     }
@@ -481,6 +504,7 @@ class MainActivity : FragmentActivity() {
             val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
             if (pm?.isInteractive == false) {
                 isUnlocked.value = false
+                autoPromptPending.value = true
             }
         }
     }
@@ -663,13 +687,8 @@ fun NetCordonApp(
         val path = pendingInstallUpdatePath ?: return@LaunchedEffect
         onConsumeInstallUpdatePath()
         UpdateNotifier.cancelNotification(ctx)
-        val apkFile = java.io.File(path)
-        val cacheCanonical = runCatching { ctx.cacheDir.canonicalPath }.getOrNull()
-        val fileCanonical = runCatching { apkFile.canonicalPath }.getOrNull()
-        if (apkFile.exists() && cacheCanonical != null && fileCanonical != null &&
-            fileCanonical.startsWith(cacheCanonical + java.io.File.separator)
-        ) {
-            val err = AppUpdateManager.installApk(ctx, apkFile)
+        if (UpdateNotifier.isSafeUpdateApkPath(path, ctx.cacheDir)) {
+            val err = AppUpdateManager.installApk(ctx, java.io.File(path))
             if (err != null) {
                 showModernToast(err)
             }
@@ -728,9 +747,10 @@ fun NetCordonApp(
     }
 
     fun startAutoUpdateDownload(card: UpdateCardInfo) {
-        if (!card.downloadUrl.endsWith(".apk", ignoreCase = true)) {
+        if (!AppUpdateManager.isValidApkDownloadUrl(card.downloadUrl)) {
+            val fallback = if (AppUpdateManager.isHttpsUrl(card.htmlUrl)) card.htmlUrl else "https://github.com/sachinmandawi/NetCordon/releases"
             try {
-                ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(card.htmlUrl.ifBlank { "https://github.com/sachinmandawi/NetCordon/releases" })))
+                ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(fallback)))
             } catch (_: Exception) {
             }
             autoUpdateState = UpdateDialogState.Hidden
@@ -985,6 +1005,7 @@ fun NetCordonApp(
     var leakAlertsEnabled   by remember { mutableStateOf(PrefsManager.isLeakAlertsEnabled(ctx)) }
     var newAppAlertsEnabled by remember { mutableStateOf(PrefsManager.isNewAppAlertsEnabled(ctx)) }
     var updateNotifsEnabled by remember { mutableStateOf(PrefsManager.isUpdateNotificationsEnabled(ctx)) }
+    var settingsResetTick   by remember { mutableIntStateOf(0) }
 
     /* ── Service sync helper ── */
     fun syncService(updatedApps: List<AppInfo>) {
@@ -1083,7 +1104,7 @@ fun NetCordonApp(
         CompactSetupScreen(
             shizukuOk = shizukuOk, usageOk = usageOk, notifOk = notifOk, batteryOk = batteryOk,
             onGrantShizuku = {
-                Shizuku.requestPermission(1001)
+                ShizukuManager.requestShizukuPermission(1001)
                 shizukuOk = ShizukuManager.hasShizukuPermission()
             },
             onGrantUsage   = { usageLauncher.launch(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)) },
@@ -1302,6 +1323,7 @@ fun NetCordonApp(
                     coroutineScope.launch(Dispatchers.IO) { PersistentLogManager.clear(ctx) }
                 },
                 settingsPage = settingsPageKey,
+                settingsResetTick = settingsResetTick,
                 onOpenCategory = { screen = it },
                 settingsListState = settingsListState,
                 bootStart = bootStart, blockNotifs = blockNotifs, screenOffShield = screenOffShield,
@@ -1366,7 +1388,7 @@ fun NetCordonApp(
                 onGrantUsage   = { usageLauncher.launch(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)) },
                 onGrantNotif   = { if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) notifLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS) else notifOk = true },
                 onGrantBattery = triggerBatteryGrant,
-                onGrantShizuku = { Shizuku.requestPermission(1001) },
+                onGrantShizuku = { ShizukuManager.requestShizukuPermission(1001) },
                 onGrantExactAlarm = {
                     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
                         exactAlarmOk = true
@@ -1429,7 +1451,7 @@ fun NetCordonApp(
                 onRestoreDefaults = {
                     val prevSchedules = PrefsManager.getSchedules(ctx)
                     val prevShielded = apps.filter { it.isShielded }
-                    prevSchedules.forEach { ScheduleReceiver.cancel(ctx, it.id) }
+                    prevSchedules.forEach { ScheduleReceiver.cancelAlarms(ctx, it.id) }
                     FloatingSpeedometerService.stop(ctx)
                     PrefsManager.resetAllSettings(ctx)
                     UpdateNotifier.syncSchedule(ctx)
@@ -1465,6 +1487,7 @@ fun NetCordonApp(
                             leakAlertsEnabled = PrefsManager.isLeakAlertsEnabled(ctx)
                             newAppAlertsEnabled = PrefsManager.isNewAppAlertsEnabled(ctx)
                             updateNotifsEnabled = PrefsManager.isUpdateNotificationsEnabled(ctx)
+                            settingsResetTick++
                             if (serviceOn) {
                                 syncService(reloaded)
                             } else {
@@ -1494,6 +1517,7 @@ fun NetCordonApp(
                             updateNotifsEnabled = PrefsManager.isUpdateNotificationsEnabled(ctx)
                             bootStart = PrefsManager.isStartOnBoot(ctx)
                             showPkg = PrefsManager.isShowPkg(ctx)
+                            settingsResetTick++
                             onReloadThemePrefs()
                             FloatingSpeedometerService.refresh(ctx)
                         }
@@ -1529,7 +1553,7 @@ fun NetCordonApp(
                                     }
                                 }
                             },
-                            onGrantShizuku  = { Shizuku.requestPermission(1001) },
+                            onGrantShizuku  = { ShizukuManager.requestShizukuPermission(1001) },
                             onRepairChain3  = repairChain3,
                             onOpenPolicy    = { app -> selectedAppForPolicy = app },
                             onBulkApply     = { selectedPkgs, mode ->
@@ -1546,6 +1570,7 @@ fun NetCordonApp(
                                         if (mode == AppIsolationMode.ALLOWED) {
                                             PrefsManager.setAppWifiBlocked(ctx, a.packageName, false)
                                             PrefsManager.setAppDataBlocked(ctx, a.packageName, false)
+                                            PrefsManager.setAppQuotaBlocked(ctx, a.packageName, false)
                                         } else if (mode == AppIsolationMode.TOTAL_BLACKOUT) {
                                             PrefsManager.setAppWifiBlocked(ctx, a.packageName, true)
                                             PrefsManager.setAppDataBlocked(ctx, a.packageName, true)
@@ -1666,7 +1691,7 @@ fun NetCordonApp(
                                         iconBg = ncIconTintBg(OnBg, tc.isDark),
                                         iconTint = OnBg,
                                         title = "Pure AMOLED Black",
-                                        subtitle = "True #000000 background",
+                                        subtitle = if (AppThemeMeta.hasArt) "Applies to solid dark themes" else "True #000000 background",
                                         checked = isAmoledMode,
                                         onCheckedChange = onAmoledModeChange
                                     )
@@ -3691,13 +3716,19 @@ private fun TraceFingerprintBadge(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val lifecycleOwner = LocalLifecycleOwner.current
     val timeSec = remember { mutableFloatStateOf(0f) }
-    LaunchedEffect(Unit) {
-        var startNanos = -1L
-        while (true) {
-            withFrameNanos { frameNanos ->
-                if (startNanos < 0L) startNanos = frameNanos
-                timeSec.floatValue = (frameNanos - startNanos) / 1_000_000_000f
+    LaunchedEffect(lifecycleOwner) {
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            var lastNanos = -1L
+            while (true) {
+                withFrameNanos { frameNanos ->
+                    if (lastNanos >= 0L) {
+                        val dt = ((frameNanos - lastNanos) / 1_000_000_000f).coerceIn(0f, 0.05f)
+                        timeSec.floatValue += dt
+                    }
+                    lastNanos = frameNanos
+                }
             }
         }
     }
@@ -5189,11 +5220,15 @@ fun AnalyticsScreen(apps: List<AppInfo>) {
     var isLoading by remember { mutableStateOf(true) }
 
     val coroutineScope = rememberCoroutineScope()
+    var refreshJob by remember { mutableStateOf<Job?>(null) }
     fun refreshStats() {
+        refreshJob?.cancel()
+        val reqPeriod = period
+        val reqApps = apps
         isLoading = true
-        coroutineScope.launch {
+        refreshJob = coroutineScope.launch {
             val result = withContext(Dispatchers.IO) {
-                DataUsageManager.getOverallStats(ctx, apps, period)
+                DataUsageManager.getOverallStats(ctx, reqApps, reqPeriod)
             }
             stats = result
             isLoading = false
@@ -5901,6 +5936,7 @@ fun SettingsScreen(
     logsCount: Int = 0,
     onClearLogs: () -> Unit = {},
     settingsPage: String = "home",
+    settingsResetTick: Int = 0,
     onOpenCategory: (String) -> Unit = {},
     settingsListState: LazyListState? = null,
     bootStart: Boolean,
@@ -5947,6 +5983,15 @@ fun SettingsScreen(
     var overlayGranted by remember { mutableStateOf(hasOverlayPerm(ctx)) }
     var exactAlarmGranted by remember { mutableStateOf(hasExactAlarmPerm(ctx)) }
     var autoBackupTs by remember { mutableStateOf(PrefsManager.getAutoBackupTimestamp(ctx)) }
+
+    LaunchedEffect(settingsResetTick) {
+        if (settingsResetTick > 0) {
+            floatingOn = PrefsManager.isFloatingSpeedometerEnabled(ctx)
+            speedCompact = PrefsManager.isSpeedometerCompact(ctx)
+            speedAutoHide = PrefsManager.isSpeedometerAutoHideLandscape(ctx)
+            autoBackupTs = PrefsManager.getAutoBackupTimestamp(ctx)
+        }
+    }
 
     var showKeepAliveDialog by remember { mutableStateOf(false) }
     var showShizukuTestDialog by remember { mutableStateOf(false) }
@@ -6026,8 +6071,9 @@ fun SettingsScreen(
     }
 
     fun startSettingsUpdateDownload(card: UpdateCardInfo) {
-        if (!card.downloadUrl.endsWith(".apk", ignoreCase = true)) {
-            ncOpenUrl(ctx, card.htmlUrl.ifBlank { "https://github.com/sachinmandawi/NetCordon/releases" }, onShowToast)
+        if (!AppUpdateManager.isValidApkDownloadUrl(card.downloadUrl)) {
+            val fallback = if (AppUpdateManager.isHttpsUrl(card.htmlUrl)) card.htmlUrl else "https://github.com/sachinmandawi/NetCordon/releases"
+            ncOpenUrl(ctx, fallback, onShowToast)
             updateDialogState = UpdateDialogState.Hidden
             return
         }

@@ -30,19 +30,25 @@ class AppShieldService : Service() {
     private val checkForegroundRunnable = object : Runnable {
         override fun run() {
             if (!isRunning) return
+            try {
+                val currentApp = getForegroundPackageName()
+                if (currentApp.isNotEmpty() && currentApp != lastForegroundPackage) {
+                    Log.d(TAG, "Foreground App Changed: $lastForegroundPackage -> $currentApp")
+                    val prevApp = lastForegroundPackage
+                    lastForegroundPackage = currentApp
+                    onForegroundAppChanged(prevApp, currentApp)
+                }
 
-            val currentApp = getForegroundPackageName()
-            if (currentApp.isNotEmpty() && currentApp != lastForegroundPackage) {
-                Log.d(TAG, "Foreground App Changed: $lastForegroundPackage -> $currentApp")
-                val prevApp = lastForegroundPackage
-                lastForegroundPackage = currentApp
-                onForegroundAppChanged(prevApp, currentApp)
+                checkBackgroundLeaks()
+                checkDailyQuotas()
+                checkChain3Watchdog()
+            } catch (e: Exception) {
+                Log.e(TAG, "Error in foreground poll tick", e)
+            } finally {
+                if (isRunning && ::handler.isInitialized) {
+                    handler.postDelayed(this, 500) // Poll on worker thread
+                }
             }
-
-            checkBackgroundLeaks()
-            checkDailyQuotas()
-            checkChain3Watchdog()
-            handler.postDelayed(this, 500) // Poll on worker thread
         }
     }
 
@@ -105,11 +111,14 @@ class AppShieldService : Service() {
             if (usm != null) {
                 val now = System.currentTimeMillis()
                 val events = usm.queryEvents(now - 30_000L, now)
-                val event = UsageEvents.Event()
-                while (events.hasNextEvent()) {
-                    events.getNextEvent(event)
-                    if (event.packageName != fg && shieldedPackages.contains(event.packageName)) {
-                        activeBgPackages.add(event.packageName)
+                if (events != null) {
+                    val event = UsageEvents.Event()
+                    while (events.hasNextEvent()) {
+                        events.getNextEvent(event)
+                        val evPkg = event.packageName ?: continue
+                        if (evPkg != fg && shieldedPackages.contains(evPkg)) {
+                            activeBgPackages.add(evPkg)
+                        }
                     }
                 }
             }
@@ -171,8 +180,16 @@ class AppShieldService : Service() {
             .addAction(0, "✕ Dismiss", dismissPI)
             .build()
 
-        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        nm.notify(packageName.hashCode(), notification)
+        notifySafely(packageName.hashCode(), notification)
+    }
+
+    private fun notifySafely(id: Int, notification: Notification) {
+        try {
+            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+            nm.notify(id, notification)
+        } catch (e: Exception) {
+            Log.w(TAG, "Unable to post notification $id", e)
+        }
     }
 
     private var quotaCheckTicks = 0
@@ -272,8 +289,7 @@ class AppShieldService : Service() {
             .setAutoCancel(true)
             .setPriority(NotificationCompat.PRIORITY_DEFAULT)
             .build()
-        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        nm.notify((packageName + "_quota_warn").hashCode(), notification)
+        notifySafely((packageName + "_quota_warn").hashCode(), notification)
     }
 
     private fun dispatchQuotaNotification(packageName: String, usedBytes: Long, quotaBytes: Long) {
@@ -320,13 +336,12 @@ class AppShieldService : Service() {
             .addAction(0, "✕ Dismiss", dismissPI)
             .build()
 
-        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        nm.notify((packageName + "_quota").hashCode(), notification)
+        notifySafely((packageName + "_quota").hashCode(), notification)
     }
 
     private val screenReceiver = object : android.content.BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
-            if (intent == null) return
+            if (intent == null || !::handler.isInitialized) return
             handler.post {
                 when (intent.action) {
                     Intent.ACTION_SCREEN_OFF -> {
@@ -393,7 +408,7 @@ class AppShieldService : Service() {
         }
     }
 
-    private var lastObservedWifiState: Boolean? = null
+    @Volatile private var lastObservedWifiState: Boolean? = null
 
     private val networkCallback = object : android.net.ConnectivityManager.NetworkCallback() {
         override fun onCapabilitiesChanged(network: android.net.Network, capabilities: android.net.NetworkCapabilities) {
@@ -441,7 +456,7 @@ class AppShieldService : Service() {
             if (intent.getBooleanExtra(Intent.EXTRA_REPLACING, false)) return
             if (!PrefsManager.isNewAppAlertsEnabled(this@AppShieldService)) return
             val pkg = intent.data?.schemeSpecificPart ?: return
-            if (pkg == packageName) return
+            if (pkg == packageName || !::handler.isInitialized) return
             handler.post {
                 try {
                     val uid = packageManager.getApplicationInfo(pkg, 0).uid
@@ -488,8 +503,7 @@ class AppShieldService : Service() {
             .addAction(0, "Shield", actionPI(ACTION_NEW_APP_SHIELD, "_na_shield"))
             .addAction(0, "Blackout", actionPI(ACTION_NEW_APP_BLACKOUT, "_na_block"))
             .build()
-        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        nm.notify((pkg + "_newapp").hashCode(), notification)
+        notifySafely((pkg + "_newapp").hashCode(), notification)
     }
 
     override fun onCreate() {
@@ -613,8 +627,8 @@ class AppShieldService : Service() {
                     }
                     PrefsManager.saveAutoBackup(this@AppShieldService)
                     PersistentLogManager.append(this@AppShieldService, "I", "New app rule: ${getAppLabel(pkg)} -> $chosenMode")
-                    val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-                    nm.cancel((pkg + "_newapp").hashCode())
+                    val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+                    nm?.cancel((pkg + "_newapp").hashCode())
                 }
             }
             return START_STICKY
@@ -634,8 +648,8 @@ class AppShieldService : Service() {
                     }
                     PrefsManager.saveAutoBackup(this@AppShieldService)
                     PersistentLogManager.append(this@AppShieldService, "W", "Quick Blackout: ${getAppLabel(pkg)}")
-                    val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-                    nm.cancel(pkg.hashCode())
+                    val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+                    nm?.cancel(pkg.hashCode())
                 }
             }
             return START_STICKY
@@ -644,9 +658,9 @@ class AppShieldService : Service() {
         if (action == ACTION_DISMISS) {
             val pkg = intent.getStringExtra(EXTRA_PACKAGE)
             if (pkg != null) {
-                val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-                nm.cancel(pkg.hashCode())
-                nm.cancel((pkg + "_quota").hashCode())
+                val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+                nm?.cancel(pkg.hashCode())
+                nm?.cancel((pkg + "_quota").hashCode())
             }
             return START_STICKY
         }
@@ -683,8 +697,8 @@ class AppShieldService : Service() {
                         )
                         PrefsManager.saveAutoBackup(this@AppShieldService)
                     }
-                    val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-                    nm.cancel((pkg + "_quota").hashCode())
+                    val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+                    nm?.cancel((pkg + "_quota").hashCode())
                 }
             }
             return START_STICKY
@@ -839,20 +853,24 @@ class AppShieldService : Service() {
 
     private fun getForegroundPackageName(): String {
         return try {
-            val usm = getSystemService(Context.USAGE_STATS_SERVICE) as UsageStatsManager
+            val usm = getSystemService(Context.USAGE_STATS_SERVICE) as? UsageStatsManager ?: return lastForegroundPackage
             val time = System.currentTimeMillis()
             // Look back 15s on subsequent polls, or 5 minutes on cold start when lastForegroundPackage is empty
             val lookbackMs = if (lastForegroundPackage.isEmpty()) 300_000L else 15_000L
             val events = usm.queryEvents(time - lookbackMs, time)
             var lastEventPackage = ""
-            val event = UsageEvents.Event()
-
-            while (events.hasNextEvent()) {
-                events.getNextEvent(event)
-                @Suppress("DEPRECATION")
-                if (event.eventType == UsageEvents.Event.ACTIVITY_RESUMED ||
-                    event.eventType == UsageEvents.Event.MOVE_TO_FOREGROUND) {
-                    lastEventPackage = event.packageName
+            if (events != null) {
+                val event = UsageEvents.Event()
+                while (events.hasNextEvent()) {
+                    events.getNextEvent(event)
+                    @Suppress("DEPRECATION")
+                    if (event.eventType == UsageEvents.Event.ACTIVITY_RESUMED ||
+                        event.eventType == UsageEvents.Event.MOVE_TO_FOREGROUND) {
+                        val pkg = event.packageName
+                        if (!pkg.isNullOrEmpty()) {
+                            lastEventPackage = pkg
+                        }
+                    }
                 }
             }
 
@@ -985,10 +1003,10 @@ class AppShieldService : Service() {
 
     private fun buildForegroundNotification(): Notification {
         val channelId = "netcordon_shield_channel"
-        val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val manager = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
         val isMin = PrefsManager.isMinNotif(this)
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && manager != null) {
             val channel = NotificationChannel(
                 channelId,
                 "NetCordon Background Monitor",

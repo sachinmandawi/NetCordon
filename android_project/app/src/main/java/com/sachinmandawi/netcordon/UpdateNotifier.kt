@@ -17,6 +17,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.withContext
+import java.io.File
+import java.util.concurrent.atomic.AtomicLong
 
 object UpdateNotifier {
     const val UPDATE_CHECK_INTERVAL_MS = 12L * 60L * 60L * 1000L
@@ -44,6 +46,10 @@ object UpdateNotifier {
 
     private const val ACCENT_COLOR = 0xFFFF6060.toInt()
 
+    private val downloadLock = Any()
+    private val downloadTokenSeq = AtomicLong(0L)
+    @Volatile
+    private var activeDownloadToken: Long = -1L
     @Volatile
     private var activeDownloadJob: Job? = null
 
@@ -78,19 +84,61 @@ object UpdateNotifier {
         return true
     }
 
-    fun setActiveDownloadJob(job: Job?) {
-        activeDownloadJob = job
+    internal fun isSafeUpdateApkPath(path: String, cacheDir: File): Boolean {
+        if (path.isBlank()) return false
+        val apkFile = File(path)
+        if (!apkFile.isFile || apkFile.length() <= 0L) return false
+        val cacheCanonical = runCatching { cacheDir.canonicalPath }.getOrNull() ?: return false
+        val fileCanonical = runCatching { apkFile.canonicalPath }.getOrNull() ?: return false
+        return fileCanonical.startsWith(cacheCanonical + File.separator) &&
+            fileCanonical.endsWith(".apk", ignoreCase = true)
     }
 
-    fun clearActiveDownloadJob(job: Job) {
-        if (activeDownloadJob === job) {
-            activeDownloadJob = null
+    internal fun nextDownloadToken(): Long = downloadTokenSeq.incrementAndGet()
+
+    internal fun registerActiveDownloadJob(token: Long, job: Job) {
+        val previous: Job?
+        synchronized(downloadLock) {
+            previous = activeDownloadJob
+            activeDownloadToken = token
+            activeDownloadJob = job
+        }
+        previous?.cancel()
+    }
+
+    internal fun clearActiveDownloadJob(token: Long) {
+        synchronized(downloadLock) {
+            if (activeDownloadToken == token) {
+                activeDownloadJob = null
+                activeDownloadToken = -1L
+            }
+        }
+    }
+
+    internal fun isDownloadTokenActive(token: Long): Boolean = synchronized(downloadLock) {
+        activeDownloadToken == token
+    }
+
+    internal fun cancelNotificationIfTokenMatches(context: Context, token: Long) {
+        if (isDownloadTokenActive(token)) {
+            cancelNotification(context)
+        }
+    }
+
+    internal fun showErrorNotificationIfTokenMatches(context: Context, token: Long) {
+        if (isDownloadTokenActive(token)) {
+            showErrorNotification(context)
         }
     }
 
     fun cancelActiveDownload(context: Context) {
-        activeDownloadJob?.cancel()
-        activeDownloadJob = null
+        val previous: Job?
+        synchronized(downloadLock) {
+            activeDownloadToken = -1L
+            previous = activeDownloadJob
+            activeDownloadJob = null
+        }
+        previous?.cancel()
         cancelNotification(context)
     }
 
@@ -192,11 +240,11 @@ object UpdateNotifier {
         ensureChannel(appCtx)
         if (!canPostNotifications(appCtx)) return false
 
-        val cleanCurrent = normalizeVersionTag(BuildConfig.VERSION_NAME)
+        val cleanCurrent = normalizeVersionTag(AppUpdateManager.getCurrentVersion(appCtx))
         val formattedLatest = formatVersionTag(latestTag)
         val openAppPi = openMainActivityPendingIntent(appCtx, RC_CONTENT)
 
-        val updateNowPi = if (downloadUrl.endsWith(".apk", ignoreCase = true)) {
+        val updateNowPi = if (AppUpdateManager.isValidApkDownloadUrl(downloadUrl)) {
             val downloadIntent = Intent(appCtx, UpdateNotificationReceiver::class.java).apply {
                 action = ACTION_DOWNLOAD
                 putExtra(EXTRA_VERSION_TAG, formattedLatest)
@@ -210,7 +258,11 @@ object UpdateNotifier {
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
         } else {
-            val fallbackUrl = htmlUrl.ifBlank { "https://github.com/sachinmandawi/NetCordon/releases" }
+            val fallbackUrl = if (AppUpdateManager.isHttpsUrl(htmlUrl)) {
+                htmlUrl.trim()
+            } else {
+                "https://github.com/sachinmandawi/NetCordon/releases"
+            }
             val browserIntent = Intent(Intent.ACTION_VIEW, Uri.parse(fallbackUrl)).apply {
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK
             }
@@ -349,17 +401,21 @@ object UpdateNotifier {
     suspend fun downloadFromNotification(
         context: Context,
         latestTag: String,
-        downloadUrl: String
+        downloadUrl: String,
+        token: Long? = null
     ) {
         val appCtx = context.applicationContext
         val formattedLatest = formatVersionTag(latestTag)
+        fun isStillActive(): Boolean = token == null || isDownloadTokenActive(token)
         var lastPct = -1
         var lastPostMs = 0L
 
+        if (!isStillActive()) return
         showDownloadingNotification(appCtx, formattedLatest, 0, indeterminate = true)
 
         val result = try {
             AppUpdateManager.downloadApkWithProgress(appCtx, downloadUrl) { done, total ->
+                if (!isStillActive()) return@downloadApkWithProgress
                 val indeterminate = total <= 0L
                 val pct = if (total > 0L) ((done * 100L) / total).toInt().coerceIn(0, 100) else 0
                 val now = System.currentTimeMillis()
@@ -370,10 +426,13 @@ object UpdateNotifier {
                 }
             }
         } catch (ce: CancellationException) {
-            cancelNotification(appCtx)
+            if (isStillActive()) {
+                cancelNotification(appCtx)
+            }
             throw ce
         }
 
+        if (!isStillActive()) return
         result.onSuccess { apkFile ->
             showReadyNotification(appCtx, formattedLatest, apkFile.absolutePath)
         }.onFailure { err ->
