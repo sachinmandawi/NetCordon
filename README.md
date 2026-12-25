@@ -30,7 +30,7 @@
 * **Speedometer Pro & Frosted Biometric Lock** — Edge-snapping live speed bubble with saved position, compact mode, auto-hide in landscape, plus a Frosted Bottom Sheet Fingerprint/PIN app lock with a smooth Trace-Draw fingerprint animation (auto-locks on screen off).
 * **46 Themes & 18 Illustrated Wallpapers** — Default NetCordon Light/Dark plus all 44 themes from [antigem-themes](https://github.com/sachinmandawi/antigem-themes) in a single unified **Themes** screen (18 code-drawn Canvas wallpapers, Auto/Light/Dark/Material You modes, and Pure `#000000` AMOLED toggle).
 * **Minimal Settings, Swipe Navigation & Seasonal Overlays** — Clean single-column Settings with live **Permissions `x/6`** badge subpage, **Tools & Security** (with Firewall & Diagnostic Logs), **Backup**, **More apps**, **HorizontalPager** swipe tabs, polished Back flow, and auto-seasonal header overlays (Christmas Dec 20–27, New Year Dec 28–Jan 5, Republic Day Jan 24–27 — `0% CPU` when inactive).
-* **Auto-Backup, Signed Updates & 12h Alerts** — Local JSON export/import & auto-backup snapshots, ultra-compact update dialogs (spinner runs smoothly even at `0x` animation scale), current version pill on **Check for Updates**, optional silent **12-hour direct update notifications**, Android 13+ monochrome themed icon, and R8-minified release APK (`72` unit tests passing in CI).
+* **Auto-Backup, Signed Updates & 12h Alerts** — Local JSON export/import & auto-backup snapshots, ultra-compact update dialogs (spinner runs smoothly even at `0x` animation scale), current version pill on **Check for Updates**, optional silent **12-hour direct update notifications**, Android 13+ monochrome themed icon, and R8-minified release APK (`77` unit tests passing in CI).
 
 ---
 
@@ -63,11 +63,13 @@
 
 ---
 
-### 🆕 What's New in v1.6.1
+### 🆕 What's New in v1.6.2
 
-* **Instant Launch:** Removed the 3.25s `AnimatedSplashScreen` so NetCordon opens immediately (showing the Frosted Bottom Sheet biometric lock right away when App Lock is enabled).
+* **Security & Update Hardening:** HTTPS-only redirect validation, atomic `.part` downloads, ZIP/size APK integrity checks, canonical install path guard, `goAsync()` timeout/race guards, and strict package-name validation in `ShizukuManager` & profile JSON imports.
+* **App Lock & Reliability Fixes:** Double-tap/lifecycle guards in `BiometricLockManager`, fixed auto-prompt firing inside `onStop()`, `AppShieldService` poll resilience & null guards, `repeatOnLifecycle(RESUMED)` on `SeasonalOverlay` & `TraceFingerprintBadge`, clean Settings reset sync, bulk Allow clearing quota blocks, and `Analytics` refresh cancellation.
 
-#### Recent Release (`v1.6.0`)
+#### Recent Releases (`v1.6.0 – v1.6.1`)
+* **v1.6.1:** Removed `AnimatedSplashScreen` for instant launch.
 
 * **CleanBar UI & Dialog Sync:** Ultra-compact dialogs & popups (`240dp`/`248dp`/`268dp`, `18dp` radius, `32dp` buttons) and download spinner fix when system animations are off (`0x`).
 * **Minimal Settings Redesign:** Single-column grouped cards, **Permissions `x/6`** toggle subpage, unified **Themes** screen (Pure AMOLED toggle inside dark mode), **Diagnostic Logs** moved into **Tools & Security**, **Schedules** removed from Settings (kept as main tab), **Restore All Defaults**, **More apps** (`CleanBar` & `Notispool`), and version pill on **Check for Updates**.
@@ -80,7 +82,7 @@
 
 ### ⬇️ Download
 
-Grab the latest signed, ad-free release APK (`NetCordon-v1.6.1.apk`, ~2.28 MB) from [GitHub Releases](https://github.com/sachinmandawi/NetCordon/releases/latest).
+Grab the latest signed, ad-free release APK (`NetCordon-v1.6.2.apk`, ~2.28 MB) from [GitHub Releases](https://github.com/sachinmandawi/NetCordon/releases/latest).
 
 ---
 
