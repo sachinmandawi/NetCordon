@@ -37,26 +37,21 @@
 ### 📸 Screenshots
 
 <div align="center">
-  <table>
+  <table style="table-layout:fixed;width:100%;">
     <tr>
-      <td align="center"><img src="screenshots/01_NetCordon_Rootless_Firewall.png" alt="Rootless Firewall" width="280" /><br /><sub><b>Rootless Firewall</b></sub></td>
-      <td align="center"><img src="screenshots/02_NetCordon_Smart_Shield.png" alt="Smart Shield" width="280" /><br /><sub><b>Smart Shield</b></sub></td>
+      <td align="center" width="33%"><img src="screenshots/01_NetCordon_Rootless_Firewall.png" alt="Rootless Firewall" width="210" /><br /><sub><b>Rootless Firewall</b></sub></td>
+      <td align="center" width="33%"><img src="screenshots/02_NetCordon_App_Policy_Sheet.png" alt="Per-App Controls" width="210" /><br /><sub><b>Per-App Controls</b></sub></td>
+      <td align="center" width="33%"><img src="screenshots/03_NetCordon_Bulk_Controls.png" alt="Bulk Multi-Select" width="210" /><br /><sub><b>Bulk Multi-Select</b></sub></td>
     </tr>
     <tr>
-      <td align="center"><img src="screenshots/03_NetCordon_Strict_Push_Block.png" alt="Strict Push Block" width="280" /><br /><sub><b>Strict Push Block</b></sub></td>
-      <td align="center"><img src="screenshots/04_NetCordon_Total_Blackout.png" alt="Total Blackout" width="280" /><br /><sub><b>Total Blackout</b></sub></td>
+      <td align="center" width="33%"><img src="screenshots/04_NetCordon_Scheduled_Firewall.png" alt="Scheduled Firewall" width="210" /><br /><sub><b>Scheduled Firewall</b></sub></td>
+      <td align="center" width="33%"><img src="screenshots/05_NetCordon_New_Schedule.png" alt="Custom Timers" width="210" /><br /><sub><b>Custom Timers</b></sub></td>
+      <td align="center" width="33%"><img src="screenshots/06_NetCordon_Schedule_Apps.png" alt="Target App Picker" width="210" /><br /><sub><b>Target App Picker</b></sub></td>
     </tr>
     <tr>
-      <td align="center"><img src="screenshots/05_NetCordon_Scheduled_Firewall.png" alt="Scheduled Firewall" width="280" /><br /><sub><b>Scheduled Firewall</b></sub></td>
-      <td align="center"><img src="screenshots/06_NetCordon_Leak_Radar_Analytics.png" alt="Leak Radar & Analytics" width="280" /><br /><sub><b>Leak Radar & Analytics</b></sub></td>
-    </tr>
-    <tr>
-      <td align="center"><img src="screenshots/07_NetCordon_Bulk_Controls.png" alt="Bulk Controls" width="280" /><br /><sub><b>Bulk Controls</b></sub></td>
-      <td align="center"><img src="screenshots/08_NetCordon_Daily_Data_Limits.png" alt="Daily Data Limits" width="280" /><br /><sub><b>Daily Data Limits</b></sub></td>
-    </tr>
-    <tr>
-      <td align="center"><img src="screenshots/09_NetCordon_Persistent_Logs.png" alt="Persistent Logs" width="280" /><br /><sub><b>Persistent Logs</b></sub></td>
-      <td align="center"><img src="screenshots/10_NetCordon_Biometric_Lock_Shizuku.png" alt="Biometric Lock & Shizuku" width="280" /><br /><sub><b>Biometric Lock & Shizuku</b></sub></td>
+      <td align="center" width="33%"><img src="screenshots/07_NetCordon_Network_Analytics.png" alt="Network Analytics" width="210" /><br /><sub><b>Network Analytics</b></sub></td>
+      <td align="center" width="33%"><img src="screenshots/08_NetCordon_Settings.png" alt="Clean Settings" width="210" /><br /><sub><b>Clean Settings</b></sub></td>
+      <td align="center" width="33%"><img src="screenshots/09_NetCordon_Color_Themes.png" alt="46 Color Themes" width="210" /><br /><sub><b>46 Color Themes</b></sub></td>
     </tr>
   </table>
 </div>
