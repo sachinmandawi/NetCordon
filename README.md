@@ -101,15 +101,6 @@ cd NetCordon/android_project
 
 ---
 
-### ❤️ Support
-
-NetCordon is free, open-source, and ad-free. If it helps you, optional tips help keep development going:
-
-* **UPI (India):** `darkcaptain@ybl`
-* **Binance Pay ID (Global):** `1138545342`
-
----
-
 ### 📱 More Apps by Sachin Mandawi
 
 * **[CleanBar](https://github.com/sachinmandawi/CleanBar)** — 1-tap status bar hider via Shizuku.
@@ -144,3 +135,5 @@ NetCordon is free and open source. If it helped you, consider supporting my work
   <br />
   <a href="https://buymeacoffee.com/smandavi202"><img src="https://img.shields.io/badge/Buy_Me_A_Coffee-Support_My_Work-FFDD00?style=for-the-badge&logo=buymeacoffee&logoColor=black" alt="Support on Buy Me a Coffee" /></a>
 </div>
+<p align="center"><b>UPI (India):</b> <code>darkcaptain@ybl</code> &nbsp;•&nbsp; <b>Binance Pay ID (Global):</b> <code>1138545342</code></p>
+
