@@ -130,3 +130,17 @@ NetCordon is free, open-source, and ad-free. If it helps you, optional tips help
 - 💻 **GitHub:** [@sachinmandawi](https://github.com/sachinmandawi)
 - 📷 **Instagram:** [@sachinmandawi](https://www.instagram.com/sachinmandawi)
 - 📌 **Pinterest:** [in.pinterest.com/sachinmandawi](https://in.pinterest.com/sachinmandawi/)
+
+---
+
+### ☕ Support My Work
+
+NetCordon is free and open source. If it helped you, consider supporting my work — every coffee helps me keep building and updating it. Thank you!
+
+<div align="center">
+  <a href="https://buymeacoffee.com/smandavi202">
+    <img src="https://cdn.buymeacoffee.com/buttons/v2/default-yellow.png" alt="Buy Me A Coffee" width="260" />
+  </a>
+  <br />
+  <a href="https://buymeacoffee.com/smandavi202"><img src="https://img.shields.io/badge/Buy_Me_A_Coffee-Support_My_Work-FFDD00?style=for-the-badge&logo=buymeacoffee&logoColor=black" alt="Support on Buy Me a Coffee" /></a>
+</div>
