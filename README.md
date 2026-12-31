@@ -117,7 +117,7 @@ cd NetCordon/android_project
 ## 👤 Author
 
 **Sachin Mandawi** — *Software & Android Developer*
-- 🌐 **Official Website & Portfolio:** [https://sachinmandawi.com](https://sachinmandawi.com)
+- 🌐 **Official Website & Portfolio:** [https://sachinmandawi.github.io](https://sachinmandawi.github.io)
 - 💻 **GitHub:** [@sachinmandawi](https://github.com/sachinmandawi)
 - 📷 **Instagram:** [@sachinmandawi](https://www.instagram.com/sachinmandawi)
 - 📌 **Pinterest:** [in.pinterest.com/sachinmandawi](https://in.pinterest.com/sachinmandawi/)
